@@ -3,6 +3,7 @@ import { CurrencyCode, MonthCalculationDetails, FiveJarsCalculation } from '../t
 import {
   CURRENCIES,
   formatCurrency,
+  formatSavingsPercent,
   parseAmountInput,
   formatAmountForInput,
   formatAmountInputValue,
@@ -52,9 +53,12 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
   month,
 }) => {
   const t = getTranslations(language);
-  const currencySymbol = CURRENCIES[currency]?.symbol || '$';
+  const currencyConfig = CURRENCIES[currency] || CURRENCIES.ARS;
+  const currencySymbol = currencyConfig.symbol || '$';
+  const currencyDecimals = currencyConfig.decimals ?? 2;
+  const decimalFactor = Math.pow(10, currencyDecimals);
   const [isEditingIncome, setIsEditingIncome] = useState(false);
-  const [tempIncome, setTempIncome] = useState(() => formatAmountForInput(income, true));
+  const [tempIncome, setTempIncome] = useState(() => formatAmountForInput(income, true, currencyDecimals));
   const [isEditingSavingsAmount, setIsEditingSavingsAmount] = useState(false);
   const [tempSavingsAmount, setTempSavingsAmount] = useState('');
 
@@ -64,7 +68,8 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
 
   const maxSavingsAmount = Math.max(0, income);
   const clampedSavingsRate = Math.min(100, Math.max(0, localSavingsRate));
-  const cappedSavingsInputAmount = Math.floor(Math.round(maxSavingsAmount * 1e6) / 1e4) / 100;
+  const cappedSavingsInputAmount =
+    Math.floor(Math.round(maxSavingsAmount * 1e6) / (1e6 / decimalFactor)) / decimalFactor;
 
   // Sync external changes
   useEffect(() => {
@@ -84,10 +89,10 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
     if (trimmed === '') return;
     const parsed = parseAmountInput(trimmed);
     if (!isNaN(parsed) && parsed > maxSavingsAmount) {
-      setTempSavingsAmount(formatAmountForInput(cappedSavingsInputAmount, true));
+      setTempSavingsAmount(formatAmountForInput(cappedSavingsInputAmount, true, currencyDecimals));
       setLocalSavingsRate(maxSavingsAmount > 0 ? 100 : 0);
     }
-  }, [maxSavingsAmount, cappedSavingsInputAmount, isEditingSavingsAmount, tempSavingsAmount]);
+  }, [maxSavingsAmount, cappedSavingsInputAmount, currencyDecimals, isEditingSavingsAmount, tempSavingsAmount]);
 
   // Clean up timer on unmount
   useEffect(() => {
@@ -97,11 +102,6 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
       }
     };
   }, []);
-
-  const formatSavingsPercent = (rate: number): string => {
-    const rounded = Math.round(rate * 100) / 100;
-    return Number.isInteger(rounded) ? String(rounded) : rounded.toString();
-  };
 
   const computeRateFromSavingsAmount = (amountStr: string): number => {
     const trimmed = amountStr.trim();
@@ -116,7 +116,7 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
     const currentSaved = maxSavingsAmount > 0
       ? Math.min(maxSavingsAmount, (maxSavingsAmount * clampedSavingsRate) / 100)
       : 0;
-    setTempSavingsAmount(formatAmountForInput(currentSaved, true));
+    setTempSavingsAmount(formatAmountForInput(currentSaved, true, currencyDecimals));
     setIsEditingSavingsAmount(true);
   };
 
@@ -124,7 +124,7 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
     const inputEl = e.target;
     const raw = inputEl.value;
     const caret = inputEl.selectionStart;
-    const nextFormatted = formatAmountInputValue(raw, tempSavingsAmount);
+    const nextFormatted = formatAmountInputValue(raw, tempSavingsAmount, currencyDecimals);
     const trimmed = nextFormatted.trim();
     const parsed = trimmed === '' ? 0 : parseAmountInput(trimmed);
 
@@ -132,7 +132,7 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
     let nextCaret = computeFormattedCaretIndex(raw, caret, nextFormatted);
 
     if (trimmed !== '' && !isNaN(parsed) && parsed > maxSavingsAmount) {
-      finalFormatted = formatAmountForInput(cappedSavingsInputAmount, true);
+      finalFormatted = formatAmountForInput(cappedSavingsInputAmount, true, currencyDecimals);
       nextCaret = finalFormatted.length;
     }
 
@@ -204,7 +204,7 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
     const inputEl = e.target;
     const raw = inputEl.value;
     const caret = inputEl.selectionStart;
-    const nextFormatted = formatAmountInputValue(raw, tempIncome);
+    const nextFormatted = formatAmountInputValue(raw, tempIncome, currencyDecimals);
     const nextCaret = computeFormattedCaretIndex(raw, caret, nextFormatted);
     setTempIncome(nextFormatted);
     if (nextCaret !== null && typeof requestAnimationFrame !== 'undefined') {
@@ -251,7 +251,7 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
                   </span>
                   <input
                     type="text"
-                    inputMode="decimal"
+                    inputMode={currencyDecimals === 0 ? 'numeric' : 'decimal'}
                     value={tempIncome}
                     onChange={handleIncomeInputChange}
                     onFocus={(e) => e.target.select()}
@@ -280,7 +280,7 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setTempIncome(formatAmountForInput(income, true));
+                  setTempIncome(formatAmountForInput(income, true, currencyDecimals));
                   setIsEditingIncome(true);
                 }}
                 className="group w-full sm:w-auto flex items-center justify-between sm:justify-start gap-2 sm:gap-2.5 text-left cursor-pointer transition-all hover:opacity-95 mt-1 focus:outline-hidden max-w-full bg-white/15 sm:bg-transparent border border-white/25 sm:border-transparent rounded-2xl sm:rounded-none px-3 py-2.5 sm:p-0 shadow-xs sm:shadow-none"
@@ -333,7 +333,7 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
                     </span>
                     <input
                       type="text"
-                      inputMode="decimal"
+                      inputMode={currencyDecimals === 0 ? 'numeric' : 'decimal'}
                       value={tempSavingsAmount}
                       onChange={handleSavingsAmountInputChange}
                       onFocus={(e) => e.target.select()}

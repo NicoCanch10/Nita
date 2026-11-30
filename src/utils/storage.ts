@@ -11,7 +11,6 @@ import {
   DEFAULT_CATEGORIES,
   normalizeDefaultCategories,
   normalizeDefaultCategoryLabel,
-  getCategoryInfo,
 } from './currency';
 
 // Legacy keys to be kept untouched and protected from automatic migration
@@ -403,6 +402,9 @@ export function loadBudgetState(userId?: string | null, isGuest?: boolean): Budg
                     ...updatedCategories[existingIdx],
                     label: gCat.label,
                     color: gCat.color,
+                    ...(typeof gCat.isCustom === 'boolean' ? { isCustom: gCat.isCustom } : {}),
+                    ...(gCat.badgeBg !== undefined ? { badgeBg: gCat.badgeBg } : {}),
+                    ...(gCat.badgeText !== undefined ? { badgeText: gCat.badgeText } : {}),
                   };
                 } else {
                   updatedCategories.push({ ...gCat });
@@ -1381,89 +1383,6 @@ export function explicitlyMigrateLegacyDataToUser(
   return result.applied;
 }
 
-export function escapeCsvCell(value: unknown): string {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return String(value);
-  }
-  const raw = String(value ?? '').replace(/\r?\n/g, ' ');
-  const neutralized = /^[=+\-@\t]/.test(raw) ? `'${raw}` : raw;
-  return `"${neutralized.replace(/"/g, '""')}"`;
-}
-
-export function buildCSVContent(
-  year: number,
-  month: number,
-  currency: CurrencyCode,
-  monthData: MonthData,
-  language: string = 'es'
-): string {
-  const lines: string[] = [];
-  const cats = monthData.categories || [];
-  const savingsRate = Number(monthData.savingsRate) || 0;
-
-  // Header & Month summary
-  lines.push(escapeCsvCell('NITA - TUS FINANZAS, MAS SIMPLES - Reporte de Presupuesto'));
-  lines.push(`${escapeCsvCell('Mes / Año')},${escapeCsvCell(`${month + 1}/${year}`)}`);
-  lines.push(`${escapeCsvCell('Moneda')},${escapeCsvCell(currency)}`);
-  lines.push(`${escapeCsvCell('Ingreso Neto Mensual')},${escapeCsvCell(Number(monthData.income) || 0)}`);
-  lines.push(`${escapeCsvCell('Ahorro (%)')},${escapeCsvCell(`${savingsRate}%`)}`);
-  lines.push(``);
-
-  // Gastos Fijos
-  lines.push(escapeCsvCell('GASTOS FIJOS Y OBLIGACIONES'));
-  lines.push(['Concepto', 'Monto', 'Categoría', 'Día Vencimiento', 'Estado'].map(escapeCsvCell).join(','));
-  (monthData.fixedExpenses || []).forEach(exp => {
-    const catLabel = getCategoryInfo(exp.category, cats, language).label;
-    lines.push([
-      escapeCsvCell(exp.name),
-      escapeCsvCell(Number(exp.amount) || 0),
-      escapeCsvCell(catLabel),
-      escapeCsvCell(exp.dueDate ?? ''),
-      escapeCsvCell(exp.isPaid ? 'PAGADO' : 'PENDIENTE'),
-    ].join(','));
-  });
-  lines.push(``);
-
-  // Gastos Variables
-  lines.push(escapeCsvCell('CONTROL DE GASTOS DIARIOS Y VARIABLES'));
-  lines.push(['Fecha', 'Descripción', 'Monto', 'Categoría'].map(escapeCsvCell).join(','));
-  (monthData.variableExpenses || []).forEach(exp => {
-    const catLabel = getCategoryInfo(exp.category, cats, language).label;
-    lines.push([
-      escapeCsvCell(exp.date),
-      escapeCsvCell(exp.description),
-      escapeCsvCell(Number(exp.amount) || 0),
-      escapeCsvCell(catLabel),
-    ].join(','));
-  });
-
-  return '\uFEFF' + lines.join('\n');
-}
-
-/**
- * Export month data to CSV format
- */
-export function exportToCSV(
-  year: number,
-  month: number,
-  currency: CurrencyCode,
-  monthData: MonthData,
-  language: string = 'es'
-): void {
-  const csvContent = buildCSVContent(year, month, currency, monthData, language);
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.setAttribute('href', url);
-  link.setAttribute('download', `NITA_Presupuesto_${year}_${month + 1}.csv`);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 1000);
-}
-
 /**
  * Detects whether a MonthData record contains genuine user-entered content
  * (positive income, expenses with amount/description, paid status, or jar adjustments).
@@ -1580,6 +1499,51 @@ export function mergeMonthData(target?: MonthData | null, source?: MonthData | n
     variableExpenses: Array.from(varMap.values()),
     jarAdjustments: Object.keys(jarAdjustments).length > 0 ? jarAdjustments : undefined,
     lastJarAdjustmentLog: lastJarAdjustmentLog ?? undefined,
+  };
+}
+
+/**
+ * Builds the copied month state from the previous month using globalCategories as
+ * authoritative (to avoid resurrecting deleted categories) and re-maps orphaned
+ * fixed expense categories to a valid category.
+ */
+export function buildCopiedMonthFromPrevious(params: {
+  currentMonth: MonthData;
+  previousMonth: MonthData;
+  globalCategories: CategoryInfo[];
+  targetDaysInMonth: number;
+}): MonthData {
+  const { currentMonth, previousMonth, globalCategories, targetDaysInMonth } = params;
+  const authoritativeSource =
+    Array.isArray(globalCategories) && globalCategories.length > 0
+      ? globalCategories
+      : previousMonth.categories || [];
+  const categoriesMap = new Map<string, CategoryInfo>();
+  authoritativeSource.forEach(c => {
+    if (c?.id) categoriesMap.set(c.id, { ...c });
+  });
+  const targetCategories = normalizeDefaultCategories(Array.from(categoriesMap.values()));
+  const validCategoryIds = new Set(targetCategories.map(c => c.id));
+  const fallbackCategory = validCategoryIds.has('other')
+    ? 'other'
+    : (targetCategories[0]?.id || 'other');
+
+  return {
+    ...currentMonth,
+    income: previousMonth.income,
+    savingsRate: previousMonth.savingsRate ?? 0,
+    extraDaysPosition: previousMonth.extraDaysPosition,
+    categories: targetCategories,
+    fixedExpenses: (previousMonth.fixedExpenses || []).map((f, idx) => ({
+      ...f,
+      id: `f_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 4)}`,
+      category: f.category && validCategoryIds.has(f.category) ? f.category : fallbackCategory,
+      dueDate:
+        typeof f.dueDate === 'number'
+          ? Math.min(Math.max(1, f.dueDate), targetDaysInMonth)
+          : f.dueDate,
+      isPaid: false,
+    })),
   };
 }
 

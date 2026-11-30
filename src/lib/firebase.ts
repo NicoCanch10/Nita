@@ -212,12 +212,16 @@ export interface FirestoreErrorInfo {
   };
 }
 
-export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+function buildFirestoreErrorInfo(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): { errMsg: string; isPermission: boolean; errInfo: FirestoreErrorInfo } {
   const errMsg = error instanceof Error ? error.message : String(error);
   const errCode = (error as any)?.code || '';
-  const isPermission = 
-    errCode === 'permission-denied' || 
-    errCode === 'firestore/permission-denied' || 
+  const isPermission =
+    errCode === 'permission-denied' ||
+    errCode === 'firestore/permission-denied' ||
     errMsg.includes('Missing or insufficient permissions') ||
     errMsg.includes('permission-denied') ||
     errMsg.includes('PERMISSION_DENIED');
@@ -238,6 +242,26 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     operationType,
     path,
   };
+
+  return { errMsg, isPermission, errInfo };
+}
+
+export function logFirestoreListenerError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): FirestoreErrorInfo {
+  const { errMsg, isPermission, errInfo } = buildFirestoreErrorInfo(error, operationType, path);
+  if (isPermission) {
+    console.error('Firestore Error:', JSON.stringify(errInfo));
+  } else {
+    console.warn(`[Firestore ${operationType} warning on ${path}]:`, errMsg);
+  }
+  return errInfo;
+}
+
+export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+  const { errMsg, isPermission, errInfo } = buildFirestoreErrorInfo(error, operationType, path);
 
   if (isPermission) {
     console.error('Firestore Error:', JSON.stringify(errInfo));

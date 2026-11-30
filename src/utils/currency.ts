@@ -134,6 +134,9 @@ const LEGACY_DEFAULT_CATEGORY_LABELS: Record<string, { legacy: string[]; next: s
 };
 
 export function normalizeDefaultCategoryLabel(cat: CategoryInfo): CategoryInfo {
+  if (cat.isCustom) {
+    return cat;
+  }
   const mapping = LEGACY_DEFAULT_CATEGORY_LABELS[cat.id];
   if (mapping && mapping.legacy.includes(String(cat.label || '').trim())) {
     return { ...cat, label: mapping.next };
@@ -151,6 +154,7 @@ export function getCategoryInfo(
   language?: string
 ): CategoryInfo {
   let base: CategoryInfo;
+  let isOrphanFallback = false;
   if (customCategories) {
     const found = customCategories.find(c => c.id === id);
     if (found) {
@@ -158,31 +162,27 @@ export function getCategoryInfo(
     } else if (CATEGORIES[id]) {
       base = CATEGORIES[id];
     } else {
-      base = {
-        id,
-        label: id.charAt(0).toUpperCase() + id.slice(1),
-        color: '#64748b',
-        isCustom: true,
-      };
+      const otherCat = customCategories.find(c => c.id === 'other') || CATEGORIES.other;
+      base = { ...otherCat, id };
+      isOrphanFallback = true;
     }
   } else if (CATEGORIES[id]) {
     base = CATEGORIES[id];
   } else {
-    base = {
-      id,
-      label: id.charAt(0).toUpperCase() + id.slice(1),
-      color: '#64748b',
-      isCustom: true,
-    };
+    base = { ...CATEGORIES.other, id };
+    isOrphanFallback = true;
   }
 
   base = normalizeDefaultCategoryLabel(base);
 
-  // If not custom and a translation is available for the given language, translate label
-  if (!base.isCustom && language && language !== 'es') {
+  // If not custom/renamed and a translation is available for the given language, translate label
+  const defaultSpanishLabel = CATEGORIES[id]?.label;
+  const isUneditedDefaultLabel = !defaultSpanishLabel || base.label.trim() === defaultSpanishLabel;
+  const translationKey = isOrphanFallback ? 'other' : id;
+  if (!base.isCustom && isUneditedDefaultLabel && language && language !== 'es') {
     const langDict = DEFAULT_CATEGORY_TRANSLATIONS[language] || DEFAULT_CATEGORY_TRANSLATIONS.en;
-    if (langDict && langDict[id]) {
-      return { ...base, label: langDict[id] };
+    if (langDict && langDict[translationKey]) {
+      return { ...base, label: langDict[translationKey] };
     }
   }
 
@@ -191,31 +191,42 @@ export function getCategoryInfo(
 
 export function formatCurrency(amount: number, currencyCode: CurrencyCode = 'ARS'): string {
   const config = CURRENCIES[currencyCode] || CURRENCIES.ARS;
+  const safeAmount = typeof amount === 'number' && Number.isFinite(amount) ? amount : 0;
   try {
     return new Intl.NumberFormat(config.locale, {
       style: 'currency',
       currency: config.code,
       minimumFractionDigits: config.decimals,
       maximumFractionDigits: config.decimals,
-    }).format(amount);
+    }).format(safeAmount);
   } catch {
-    return `${config.symbol} ${amount.toFixed(2)}`;
+    return `${config.symbol} ${safeAmount.toFixed(config.decimals)}`;
   }
 }
 
 export function formatCompactCurrency(amount: number, currencyCode: CurrencyCode = 'ARS'): string {
   const config = CURRENCIES[currencyCode] || CURRENCIES.ARS;
+  const safeAmount = typeof amount === 'number' && Number.isFinite(amount) ? amount : 0;
   try {
     return new Intl.NumberFormat(config.locale, {
       notation: 'compact',
       compactDisplay: 'short',
       style: 'currency',
       currency: config.code,
-      maximumFractionDigits: 1,
-    }).format(amount);
+      maximumFractionDigits: config.decimals === 0 ? 0 : 1,
+    }).format(safeAmount);
   } catch {
-    return `${config.symbol} ${amount}`;
+    return `${config.symbol} ${safeAmount}`;
   }
+}
+
+export function formatSavingsPercent(rate: number): string {
+  if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) return '0';
+  const clamped = Math.min(100, rate);
+  if (clamped < 0.01) return '<0.01';
+  if (clamped > 99.99 && clamped < 100) return '99.99';
+  const rounded = Math.round(clamped * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toString();
 }
 
 function groupThousandsDots(intDigits: string): string {
@@ -225,10 +236,10 @@ function groupThousandsDots(intDigits: string): string {
 }
 
 export function parseAmountInput(val: string | number): number {
-  if (typeof val === 'number') return isNaN(val) ? 0 : val;
+  if (typeof val === 'number') return Number.isFinite(val) && val > 0 ? val : 0;
   if (!val) return 0;
   let clean = String(val).replace(/[^0-9.,-]/g, '').trim();
-  if (!clean) return 0;
+  if (!clean || clean.startsWith('-')) return 0;
 
   if (clean.includes('.') && clean.includes(',')) {
     if (clean.lastIndexOf('.') < clean.lastIndexOf(',')) {
@@ -252,24 +263,36 @@ export function parseAmountInput(val: string | number): number {
     }
   }
   const parsed = parseFloat(clean);
-  return isNaN(parsed) ? 0 : parsed;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
-export function formatAmountForInput(amount: number, allowZero = false): string {
+export function formatAmountForInput(amount: number, allowZero = false, maxDecimals = 2): string {
   if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) return '';
   if (amount === 0) return allowZero ? '0' : '';
 
-  const rounded = Math.round(amount * 100) / 100;
+  const safeDecimals = Math.max(0, Math.min(2, Math.floor(maxDecimals)));
+  if (safeDecimals === 0) {
+    return groupThousandsDots(String(Math.round(amount)));
+  }
+
+  const factor = Math.pow(10, safeDecimals);
+  const rounded = Math.round(amount * factor) / factor;
   const isInteger = Math.abs(rounded - Math.round(rounded)) < 1e-9;
   if (isInteger) {
     return groupThousandsDots(String(Math.round(rounded)));
   }
-  const [intPart, decPart] = rounded.toFixed(2).split('.');
+  const [intPart, decPart] = rounded.toFixed(safeDecimals).split('.');
   return `${groupThousandsDots(intPart)},${decPart}`;
 }
 
-export function formatAmountInputValue(rawValue: string, previousFormatted = ''): string {
+export function formatAmountInputValue(
+  rawValue: string,
+  previousFormatted = '',
+  maxDecimals = 2
+): string {
   if (!rawValue) return '';
+
+  const safeDecimals = Math.max(0, Math.min(2, Math.floor(maxDecimals)));
 
   // Keep only digits, dots and commas
   const sanitized = rawValue.replace(/[^0-9.,]/g, '');
@@ -288,7 +311,10 @@ export function formatAmountInputValue(rawValue: string, previousFormatted = '')
   const commaIndex = normalized.indexOf(',');
   if (commaIndex !== -1) {
     const rawInt = normalized.slice(0, commaIndex).replace(/\D/g, '');
-    const rawDec = normalized.slice(commaIndex + 1).replace(/\D/g, '').slice(0, 2);
+    if (safeDecimals === 0) {
+      return rawInt ? groupThousandsDots(rawInt) : '';
+    }
+    const rawDec = normalized.slice(commaIndex + 1).replace(/\D/g, '').slice(0, safeDecimals);
     const formattedInt = rawInt ? groupThousandsDots(rawInt) : '0';
     return `${formattedInt},${rawDec}`;
   }

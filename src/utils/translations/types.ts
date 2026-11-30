@@ -216,9 +216,6 @@ export interface Translations {
   footerMonth: string;
   copyPreviousMonthTitle: string;
   copyPreviousMonthBtn: string;
-  resetMonthBtn: string;
-  exportCsvBtn: string;
-  confirmReset: string;
   confirmCopy: string;
   noPreviousMonthData: string;
   understood: string;
@@ -367,4 +364,26 @@ export interface Translations {
   healthExpand: string;
   healthCollapse: string;
   perMonthUnit: string;
+  budgetDeficitTitle: string;
+  budgetDeficitDesc: string;
+  budgetDeficitShort: string;
+
+  // Sync Conflict Resolution
+  conflictBannerTitle: string;
+  conflictBannerDesc: string;
+  conflictResolveBtn: string;
+  conflictModalTitle: string;
+  conflictModalSubtitle: string;
+  conflictLocalVersion: string;
+  conflictRemoteVersion: string;
+  conflictKeepLocalBtn: string;
+  conflictUseRemoteBtn: string;
+  conflictIncomeLabel: string;
+  conflictSavingsLabel: string;
+  conflictFixedLabel: string;
+  conflictVariableLabel: string;
+  conflictItemsCount: string;
+  conflictDetectedAtLabel: string;
+  conflictResolvingBtn: string;
+  conflictResolveError: string;
 }

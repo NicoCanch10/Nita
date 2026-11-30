@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { CategoryInfo } from '../types/budget';
 import { getTranslations } from '../utils/languages';
-import { getCategoryInfo } from '../utils/currency';
+import { getCategoryInfo, CATEGORIES } from '../utils/currency';
 import { Palette, X, Trash2, Plus, Pencil, Check } from 'lucide-react';
 
 interface CategoryManagerModalProps {
@@ -64,8 +64,11 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   };
 
   const handleSaveEditCategory = (id: string) => {
-    if (editingLabel.trim() && onUpdateCategoryLabel) {
-      onUpdateCategoryLabel(id, editingLabel.trim());
+    const trimmed = editingLabel.trim();
+    const cat = categories.find((c) => c.id === id);
+    const currentDisplayLabel = cat ? getCategoryInfo(cat.id, categories, language).label : '';
+    if (trimmed && trimmed !== currentDisplayLabel && onUpdateCategoryLabel) {
+      onUpdateCategoryLabel(id, trimmed);
     }
     setEditingId(null);
     setEditingLabel('');
@@ -119,6 +122,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <input
                   type="text"
+                  maxLength={100}
                   placeholder={t.catNamePlaceholder}
                   value={newCatLabel}
                   onChange={(e) => setNewCatLabel(e.target.value)}
@@ -177,6 +181,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
             <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden max-h-64 sm:max-h-72 overflow-y-auto no-scrollbar">
               {categories.map((cat) => {
                 const isEditing = editingId === cat.id;
+                const isDefaultCategory = Boolean(CATEGORIES[cat.id]);
                 const catInfo = getCategoryInfo(cat.id, categories, language);
 
                 return (
@@ -197,6 +202,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                         <div className="flex items-center gap-1.5 flex-1 min-w-0">
                           <input
                             type="text"
+                            maxLength={100}
                             value={editingLabel}
                             onChange={(e) => setEditingLabel(e.target.value)}
                             onKeyDown={(e) => {
@@ -230,7 +236,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                               {catInfo.label}
                             </span>
                             <span className="text-2xs font-mono text-slate-400 block truncate">
-                              {cat.color} {cat.isCustom ? `· ${t.customCategoryTag}` : `· ${t.cannotDeleteDefaultCat}`}
+                              {cat.color} {!isDefaultCategory ? `· ${t.customCategoryTag}` : `· ${t.cannotDeleteDefaultCat}`}
                             </span>
                           </div>
                           
@@ -248,7 +254,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
 
                     {!isEditing && (
                       <div className="flex items-center gap-2 shrink-0">
-                        {cat.isCustom && (
+                        {cat.isCustom && !isDefaultCategory && (
                           <button
                             type="button"
                             onClick={() => onDeleteCategory(cat.id)}

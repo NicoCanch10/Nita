@@ -34,9 +34,8 @@ interface HeaderProps {
   onForceCleanReload?: () => void;
   onMonthChange: (month: number) => void;
   onYearChange: (year: number) => void;
+  onMonthYearChange?: (month: number, year: number) => void;
   onCurrencyChange: (currency: CurrencyCode) => void;
-  onReset: () => void;
-  onExport: () => void;
   onTogglePaid: (expenseId: string, monthKey?: string) => void;
   alertSettings?: DueDateAlertSettings;
   onAlertSettingsChange?: (settings: DueDateAlertSettings) => void;
@@ -69,9 +68,8 @@ export const Header: React.FC<HeaderProps> = ({
   onForceCleanReload,
   onMonthChange,
   onYearChange,
+  onMonthYearChange,
   onCurrencyChange,
-  onReset,
-  onExport,
   onTogglePaid,
   alertSettings,
   onAlertSettingsChange,
@@ -96,8 +94,12 @@ export const Header: React.FC<HeaderProps> = ({
 
   const handlePrevMonth = () => {
     if (month === 0) {
-      onMonthChange(11);
-      onYearChange(year - 1);
+      if (onMonthYearChange) {
+        onMonthYearChange(11, year - 1);
+      } else {
+        onMonthChange(11);
+        onYearChange(year - 1);
+      }
     } else {
       onMonthChange(month - 1);
     }
@@ -105,8 +107,12 @@ export const Header: React.FC<HeaderProps> = ({
 
   const handleNextMonth = () => {
     if (month === 11) {
-      onMonthChange(0);
-      onYearChange(year + 1);
+      if (onMonthYearChange) {
+        onMonthYearChange(0, year + 1);
+      } else {
+        onMonthChange(0);
+        onYearChange(year + 1);
+      }
     } else {
       onMonthChange(month + 1);
     }
@@ -228,8 +234,6 @@ export const Header: React.FC<HeaderProps> = ({
             <SettingsMenu
               currency={currency}
               onCurrencyChange={onCurrencyChange}
-              onExport={onExport}
-              onReset={onReset}
               theme={theme}
               onToggleTheme={onToggleTheme}
               onOpenOnboarding={onOpenOnboarding}

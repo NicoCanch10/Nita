@@ -23,15 +23,20 @@ const mockStorage = new Map<string, string>();
 import {
   calculateFiveJars,
   recalculateMonthFixedExpensesWithJarProtection,
+  resolveOverbudgetJarAdjustmentLog,
+  revertCrossMonthOverbudgetTransfer,
 } from '../src/utils/calendar';
 import {
-  buildCSVContent,
-  escapeCsvCell,
   createFreshMonthData,
+  loadBudgetState,
+  buildCopiedMonthFromPrevious,
+  resolveStorageKeys,
 } from '../src/utils/storage';
 import { DEFAULT_CATEGORIES, formatCurrency } from '../src/utils/currency';
 import { getTranslations } from '../src/utils/languages';
+import { checkAndNotifyBrowser } from '../src/utils/notifications';
 import { AuthProvider } from '../src/context/AuthContext';
+import { Header } from '../src/components/Header';
 import { SettingsMenu } from '../src/components/SettingsMenu';
 import { FiveJarsSection } from '../src/components/FiveJarsSection';
 import { FinancialHealthSection } from '../src/components/FinancialHealthSection';
@@ -102,35 +107,25 @@ describe('NITA — Auditoría Severidad Media: Regresiones y Soluciones', () => 
     approxEqual(jarsRestored.jars.find(j => j.number === 1)!.amount, 20000);
   });
 
-  test('2. CSV export incluye BOM UTF-8, escapado RFC-4180, protección anti-fórmulas, % ahorro y etiquetas legibles de categoría', () => {
-    assert.equal(escapeCsvCell('=CMD("calc")'), `"'=CMD(""calc"")"`);
-    assert.equal(escapeCsvCell('+1000'), `"'+1000"`);
-    assert.equal(escapeCsvCell(-250.5), '-250.5');
-    assert.equal(escapeCsvCell('Alquiler, "centro"'), `"Alquiler, ""centro"""`);
+  test('2. Código huérfano de Exportar CSV y Restablecer mes fue eliminado completamente de App, Header, SettingsMenu y storage', () => {
+    const appSource = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+    const headerSource = fs.readFileSync(path.resolve('src/components/Header.tsx'), 'utf8');
+    const settingsSource = fs.readFileSync(path.resolve('src/components/SettingsMenu.tsx'), 'utf8');
+    const storageSource = fs.readFileSync(path.resolve('src/utils/storage.ts'), 'utf8');
 
-    const monthData = createFreshMonthData([
-      ...DEFAULT_CATEGORIES,
-      { id: 'cat_custom_1', label: 'Mascotas, Veterinaria', color: '#10b981' },
-    ]);
-    monthData.income = 500000;
-    monthData.savingsRate = 15;
-    monthData.fixedExpenses = [
-      { id: 'f1', name: '=Peligro, "Cuota"', amount: 100000, category: 'services', isPaid: true },
-    ];
-    monthData.variableExpenses = [
-      { id: 'v1', description: 'Alimento perro', amount: 15000, category: 'cat_custom_1', date: '2026-10-08' },
-    ];
+    assert.equal(appSource.includes('handleExportCSV'), false, 'App.tsx no debe contener handleExportCSV');
+    assert.equal(/\bhandleReset\b/.test(appSource), false, 'App.tsx no debe contener handleReset');
+    assert.equal(appSource.includes('exportToCSV'), false, 'App.tsx no debe importar exportToCSV');
+    assert.equal(appSource.includes(`type: 'reset'`), false, 'App.tsx no debe contener confirmDialog de tipo reset');
 
-    const csvEs = buildCSVContent(2026, 9, 'ARS', monthData, 'es');
-    assert.ok(csvEs.startsWith('\uFEFF'), 'Debe comenzar con BOM UTF-8');
-    assert.ok(csvEs.includes('"15%"'), 'Debe incluir porcentaje de ahorro en el resumen');
-    assert.ok(csvEs.includes(`"'=Peligro, ""Cuota"""`), 'Debe neutralizar fórmulas y escapar comillas/comas');
-    assert.ok(csvEs.includes(',"Servicios",'), 'Debe exportar el label legible "Servicios" en español');
-    assert.ok(csvEs.includes(',100000,'), 'Debe exportar montos numéricos sin comillas para cálculo directo en hojas de cálculo');
-    assert.ok(csvEs.includes(`"Mascotas, Veterinaria"`), 'Debe exportar el label de categoría personalizada');
+    assert.equal(headerSource.includes('onExport'), false, 'Header.tsx no debe contener onExport');
+    assert.equal(headerSource.includes('onReset'), false, 'Header.tsx no debe contener onReset');
 
-    const csvEn = buildCSVContent(2026, 9, 'USD', monthData, 'en');
-    assert.ok(csvEn.includes(',"Utilities (Electricity, Gas, Water)",'), 'Debe localizar etiquetas de categorías predeterminadas en inglés');
+    assert.equal(settingsSource.includes('onExport'), false, 'SettingsMenu.tsx no debe contener onExport');
+    assert.equal(settingsSource.includes('onReset'), false, 'SettingsMenu.tsx no debe contener onReset');
+
+    assert.equal(storageSource.includes('exportToCSV'), false, 'storage.ts no debe contener exportToCSV');
+    assert.equal(storageSource.includes('buildCSVContent'), false, 'storage.ts no debe contener buildCSVContent');
   });
 
   test('3. FiveJarsSection reemplaza todos los placeholders en carteles de redistribución de exceso (sin tokens crudos)', () => {
@@ -166,8 +161,7 @@ describe('NITA — Auditoría Severidad Media: Regresiones y Soluciones', () => 
     }
   });
 
-  test('4. SettingsMenu renderiza los botones de Exportar CSV y Restablecer mes a 0 cuando recibe onExport/onReset', () => {
-    const tEs = getTranslations('es');
+  test('4. SettingsMenu ya no renderiza los botones eliminados de Exportar CSV y Restablecer mes', () => {
     const html = renderToStaticMarkup(
       React.createElement(
         AuthProvider,
@@ -175,8 +169,6 @@ describe('NITA — Auditoría Severidad Media: Regresiones y Soluciones', () => 
         React.createElement(SettingsMenu, {
           currency: 'ARS',
           onCurrencyChange: noop,
-          onExport: noop,
-          onReset: noop,
           theme: 'light',
           onToggleTheme: noop,
           onOpenOnboarding: noop,
@@ -186,10 +178,8 @@ describe('NITA — Auditoría Severidad Media: Regresiones y Soluciones', () => 
       )
     );
 
-    assert.ok(html.includes('data-testid="settings-export-csv-btn"'), 'Debe existir botón Exportar CSV en ajustes');
-    assert.ok(html.includes('data-testid="settings-reset-month-btn"'), 'Debe existir botón Restablecer mes en ajustes');
-    assert.ok(html.includes(tEs.exportCsvBtn), 'Debe mostrar texto traducido de Exportar CSV');
-    assert.ok(html.includes(tEs.resetMonthBtn), 'Debe mostrar texto traducido de Restablecer mes');
+    assert.equal(html.includes('data-testid="settings-export-csv-btn"'), false, 'No debe renderizar botón Exportar CSV eliminado');
+    assert.equal(html.includes('data-testid="settings-reset-month-btn"'), false, 'No debe renderizar botón Restablecer mes eliminado');
   });
 
   test('5. FinancialHealthSection muestra unidad mensual en ingreso extra, presupuesto diario principal en newDailyBudget y escala USD coherente', () => {
@@ -281,4 +271,243 @@ describe('NITA — Auditoría Severidad Media: Regresiones y Soluciones', () => 
     assert.equal(/(?<![\w.])alert\s*\(/.test(appSource), false, 'App.tsx no debe usar alert() nativo');
     assert.ok(appSource.includes('recalculateMonthFixedExpensesWithJarProtection'), 'App.tsx debe usar helper unificado de protección de frascos');
   });
+
+  test('8. fetchMonthsFromFirestore relanza errores en lugar de devolver {} silenciosamente', () => {
+    const syncSource = fs.readFileSync(path.resolve('src/services/budgetSyncService.ts'), 'utf8');
+    const fnStart = syncSource.indexOf('export async function fetchMonthsFromFirestore');
+    assert.ok(fnStart >= 0, 'Debe existir fetchMonthsFromFirestore');
+    const fnEnd = syncSource.indexOf('export async function fetchAndSyncUserData', fnStart);
+    const fnBody = syncSource.slice(fnStart, fnEnd);
+    assert.ok(
+      /catch\s*\(error\)\s*\{[\s\S]*throw\s+error;/.test(fnBody),
+      'fetchMonthsFromFirestore debe relanzar el error para que fetchAndSyncUserData y handleManualSync detecten fallos de red/permisos'
+    );
+  });
+
+  test('9. Un ajuste posterior en el mismo mes preserva el log de traspaso al mes siguiente y cumple la lista blanca de firestore.rules', () => {
+    // 1) Traspaso inicial de Frasco 5 al mes siguiente (ej: Enero 2027, 31 días => 5 frascos)
+    const afterCrossMonthTransfer = resolveOverbudgetJarAdjustmentLog({
+      prevLog: undefined,
+      date: '2026-12-29T12:00:00.000Z',
+      exceededJarTitle: 'Semana 4',
+      diff: 15000,
+      transferredToNextMonth: true,
+      nextMonthKey: '2027-01',
+    });
+    assert.equal(afterCrossMonthTransfer.transferredToNextMonth, true);
+    assert.equal(afterCrossMonthTransfer.nextMonthKey, '2027-01');
+    assert.equal(afterCrossMonthTransfer.diff, 15000);
+
+    // 2) Ajuste posterior dentro del mismo mes (Caso 1, e.g. Semana 2 excedida por 4000)
+    const afterSameMonthAdjustment = resolveOverbudgetJarAdjustmentLog({
+      prevLog: afterCrossMonthTransfer,
+      date: '2026-12-30T15:00:00.000Z',
+      exceededJarTitle: 'Semana 2',
+      diff: 4000,
+      transferredToNextMonth: false,
+    });
+
+    // Debe conservar transferredToNextMonth, nextMonthKey y el diff acumulado en el mes siguiente
+    assert.equal(afterSameMonthAdjustment.transferredToNextMonth, true);
+    assert.equal(afterSameMonthAdjustment.nextMonthKey, '2027-01');
+    assert.equal(afterSameMonthAdjustment.diff, 15000);
+
+    // Cumple estrictamente las 5 claves permitidas por isValidJarLogMap en firestore.rules
+    const allowedKeys = new Set(['date', 'exceededJarTitle', 'diff', 'transferredToNextMonth', 'nextMonthKey']);
+    for (const k of Object.keys(afterSameMonthAdjustment)) {
+      assert.ok(allowedKeys.has(k), `Clave no permitida por firestore.rules: ${k}`);
+    }
+
+    // 3) Al restablecer usando ese log preservado, Enero 2027 recupera exactamente los $15.000 ($3.000 x 5 frascos)
+    const nextMonthAfterDeduction = { 1: -3000, 2: -3000, 3: -3000, 4: -3000, 5: -3000 };
+    const restoredNextMonth = revertCrossMonthOverbudgetTransfer(
+      2027,
+      0,
+      afterSameMonthAdjustment.diff,
+      nextMonthAfterDeduction
+    );
+    assert.equal(restoredNextMonth, undefined, 'Enero 2027 no debe quedar con deducciones huérfanas tras restablecer');
+  });
+
+  test('10. checkAndNotifyBrowser deduplica usando la fecha local calendario y no la fecha UTC', () => {
+    const prevNotification = (globalThis as any).Notification;
+    const sentTitles: string[] = [];
+    class MockNotification {
+      static permission = 'granted';
+      constructor(title: string) {
+        sentTitles.push(title);
+      }
+    }
+    (globalThis as any).Notification = MockNotification;
+
+    try {
+      // Construir fecha local artificial cuyo getFullYear/getMonth/getDate sea 2026-11-30
+      // pero cuyo toISOString() en UTC sea 2026-12-01 (caso nocturno típico en UTC-3)
+      const fakeEveningUtcNextDay = new Date('2026-12-01T01:30:00.000Z');
+      Object.defineProperty(fakeEveningUtcNextDay, 'getFullYear', { value: () => 2026 });
+      Object.defineProperty(fakeEveningUtcNextDay, 'getMonth', { value: () => 10 }); // Noviembre
+      Object.defineProperty(fakeEveningUtcNextDay, 'getDate', { value: () => 30 });
+
+      const notifItem = {
+        expenseId: 'fx_internet',
+        name: 'Internet Fibra',
+        amount: 25000,
+        category: 'services',
+        dueDate: 30,
+        type: 'today' as const,
+        daysLeft: 0,
+        message: 'Vence hoy',
+      };
+
+      checkAndNotifyBrowser(
+        [notifItem],
+        { enabled: true, daysInAdvance: 3 },
+        'es',
+        'uid_notif_local',
+        false,
+        fakeEveningUtcNextDay
+      );
+
+      assert.equal(sentTitles.length, 1);
+      assert.ok(
+        mockStorage.has('nita_notif_fx_internet_0_2026-11-30_user_uid_notif_local'),
+        'Debe guardar clave de deduplicación con fecha local 2026-11-30'
+      );
+      assert.equal(
+        mockStorage.has('nita_notif_fx_internet_0_2026-12-01_user_uid_notif_local'),
+        false,
+        'No debe usar la fecha UTC adelantada 2026-12-01'
+      );
+
+      // Segunda llamada el mismo día local no debe duplicar la notificación
+      checkAndNotifyBrowser(
+        [notifItem],
+        { enabled: true, daysInAdvance: 3 },
+        'es',
+        'uid_notif_local',
+        false,
+        fakeEveningUtcNextDay
+      );
+      assert.equal(sentTitles.length, 1, 'No debe volver a notificar el mismo día local');
+    } finally {
+      if (prevNotification === undefined) {
+        delete (globalThis as any).Notification;
+      } else {
+        (globalThis as any).Notification = prevNotification;
+      }
+    }
+  });
+
+  test('11. Header permite transición atómica Diciembre <-> Enero mediante onMonthYearChange y conserva respaldo', () => {
+    const headerSource = fs.readFileSync(path.resolve('src/components/Header.tsx'), 'utf8');
+    const appSource = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+
+    assert.ok(headerSource.includes('onMonthYearChange?:'), 'HeaderProps debe exponer onMonthYearChange');
+    assert.ok(appSource.includes('handleMonthYearChange'), 'App.tsx debe definir handleMonthYearChange');
+    assert.ok(appSource.includes('onMonthYearChange={handleMonthYearChange}'), 'App.tsx debe pasar onMonthYearChange a Header');
+
+    // Verificar renderizado limpio de Header con onMonthYearChange en borde Diciembre / Enero
+    const html = renderToStaticMarkup(
+      React.createElement(
+        AuthProvider,
+        null,
+        React.createElement(Header, {
+          month: 11,
+          year: 2026,
+          currency: 'ARS',
+          daysInMonth: 31,
+          extraDays: 3,
+          expenses: [],
+          categories: DEFAULT_CATEGORIES,
+          currentDay: null,
+          theme: 'light',
+          onToggleTheme: noop,
+          onOpenOnboarding: noop,
+          onMonthChange: noop,
+          onYearChange: noop,
+          onMonthYearChange: noop,
+          onCurrencyChange: noop,
+          onTogglePaid: noop,
+          language: 'es',
+        })
+      )
+    );
+    assert.ok(html.includes('Diciembre'), 'Header debe renderizar correctamente en diciembre con onMonthYearChange');
+  });
+
+  test('12. loadBudgetState preserva isCustom de categorías al recargar y copiar mes previo no resucita eliminadas ni copia huérfanas', () => {
+    const uid = 'uid_cats_copy_test';
+    const { dataKey, categoriesKey } = resolveStorageKeys(uid, false);
+    assert.ok(dataKey && categoriesKey);
+
+    // Usuario renombró manualmente "services" a "Servicios (Luz, Gas, Agua)" (isCustom: true)
+    // y eliminó la categoría personalizada "cat_deleted"
+    const survivingGlobalCats: CategoryInfo[] = [
+      { id: 'housing', label: 'Vivienda', color: '#4f46e5', isCustom: false },
+      { id: 'services', label: 'Servicios (Luz, Gas, Agua)', color: '#0284c7', isCustom: true, badgeBg: '#e0f2fe', badgeText: '#0369a1' },
+      { id: 'other', label: 'Otros', color: '#64748b', isCustom: false },
+    ];
+    localStorage.setItem(categoriesKey!, JSON.stringify(survivingGlobalCats));
+    localStorage.setItem(
+      dataKey!,
+      JSON.stringify({
+        month: 10,
+        year: 2026,
+        currency: 'ARS',
+        monthsData: {
+          '2026-11': {
+            income: 600000,
+            savingsRate: 10,
+            extraDaysPosition: 'end',
+            categories: [
+              { id: 'services', label: 'Servicios', color: '#0284c7' }, // sin isCustom en snapshot viejo de mes
+            ],
+            fixedExpenses: [],
+            variableExpenses: [],
+          },
+        },
+      })
+    );
+
+    const reloaded = loadBudgetState(uid, false);
+    const reloadedServices = reloaded.monthsData['2026-11'].categories.find(c => c.id === 'services');
+    assert.equal(reloadedServices?.isCustom, true, 'loadBudgetState debe preservar isCustom de globalCats');
+    assert.equal(reloadedServices?.label, 'Servicios (Luz, Gas, Agua)', 'No debe revertir nombre renombrado con isCustom: true');
+    assert.equal(reloadedServices?.badgeBg, '#e0f2fe', 'Debe preservar badgeBg');
+    assert.equal(reloadedServices?.badgeText, '#0369a1', 'Debe preservar badgeText');
+
+    // Al copiar mes previo que contenía una categoría eliminada y un gasto apuntando a ella:
+    const previousMonth = {
+      ...createFreshMonthData(),
+      income: 600000,
+      savingsRate: 15,
+      categories: [
+        ...survivingGlobalCats,
+        { id: 'cat_deleted', label: 'Gimnasio Eliminado', color: '#ef4444', isCustom: true },
+      ],
+      fixedExpenses: [
+        { id: 'f_alive', name: 'Internet', amount: 25000, category: 'services', dueDate: 31, isPaid: true },
+        { id: 'f_orphan', name: 'Cuota Gimnasio', amount: 18000, category: 'cat_deleted', dueDate: 10, isPaid: true },
+      ],
+    };
+
+    const copied = buildCopiedMonthFromPrevious({
+      currentMonth: createFreshMonthData(survivingGlobalCats),
+      previousMonth,
+      globalCategories: survivingGlobalCats,
+      targetDaysInMonth: 30, // e.g. Noviembre (30 días)
+    });
+
+    assert.equal(
+      copied.categories.some(c => c.id === 'cat_deleted'),
+      false,
+      'Copiar mes previo no debe resucitar categorías eliminadas'
+    );
+    const copiedOrphanExpense = copied.fixedExpenses.find(f => f.name === 'Cuota Gimnasio');
+    assert.equal(copiedOrphanExpense?.category, 'other', 'El gasto fijo con categoría eliminada debe reasignarse a "other"');
+    const copiedAliveExpense = copied.fixedExpenses.find(f => f.name === 'Internet');
+    assert.equal(copiedAliveExpense?.dueDate, 30, 'El vencimiento día 31 debe ajustarse al máximo de 30 días');
+    assert.equal(copiedAliveExpense?.isPaid, false, 'El estado pagado debe reiniciarse a false');
+  });
 });
+

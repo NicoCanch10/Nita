@@ -234,16 +234,15 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                       </div>
 
                       {/* Name & Amount */}
-                      <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
                         {item.name}
                       </p>
                       
-                      <div className="flex items-center gap-2 text-2xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      <div className="w-full flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-sm leading-snug text-slate-500 dark:text-slate-400 mt-0.5">
                         <span className="font-black text-slate-800 dark:text-slate-200 tabular-nums">
                           {formatCurrency(item.amount, currency)}
                         </span>
-                        <span>·</span>
-                        <span>
+                        <span className="min-w-0">
                           {t.dueDayShort}: {item.dueDate}
                           {item.isNextMonth && item.monthName ? ` (${item.monthName})` : ''}
                         </span>

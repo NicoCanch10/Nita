@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { FixedExpense, CurrencyCode, CategoryInfo } from '../types/budget';
 import {
+  CATEGORIES,
   CURRENCIES,
   formatCurrency,
   getCategoryInfo,
@@ -136,7 +137,9 @@ export const FixedExpensesSection: React.FC<FixedExpensesSectionProps> = ({
     setDueDate('');
   };
 
-  const currencySymbol = CURRENCIES[currency]?.symbol || '$';
+  const currencyConfig = CURRENCIES[currency] || CURRENCIES.ARS;
+  const currencySymbol = currencyConfig.symbol || '$';
+  const currencyDecimals = currencyConfig.decimals ?? 2;
 
   const handleFormattedAmountChange = (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -146,7 +149,7 @@ export const FixedExpensesSection: React.FC<FixedExpensesSectionProps> = ({
     const inputEl = e.target;
     const raw = inputEl.value;
     const caret = inputEl.selectionStart;
-    const nextFormatted = formatAmountInputValue(raw, previousValue);
+    const nextFormatted = formatAmountInputValue(raw, previousValue, currencyDecimals);
     const nextCaret = computeFormattedCaretIndex(raw, caret, nextFormatted);
     setter(nextFormatted);
     if (nextCaret !== null && typeof requestAnimationFrame !== 'undefined') {
@@ -161,7 +164,7 @@ export const FixedExpensesSection: React.FC<FixedExpensesSectionProps> = ({
   const startEditExpense = (expense: FixedExpense) => {
     setEditingExpenseId(expense.id);
     setEditName(expense.name || '');
-    setEditAmount(expense.amount ? formatAmountForInput(expense.amount) : '');
+    setEditAmount(expense.amount ? formatAmountForInput(expense.amount, false, currencyDecimals) : '');
     setEditCategory(expense.category || categories[0]?.id || 'housing');
     if (expense.dueDate) {
       const clampedDay = Math.min(daysInMonth, Math.max(1, Number(expense.dueDate)));
@@ -547,6 +550,7 @@ export const FixedExpensesSection: React.FC<FixedExpensesSectionProps> = ({
                 </label>
                 <input
                   type="text"
+                  maxLength={150}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder={t.expenseConceptPlaceholder}
@@ -567,10 +571,10 @@ export const FixedExpensesSection: React.FC<FixedExpensesSectionProps> = ({
                   </span>
                   <input
                     type="text"
-                    inputMode="decimal"
+                    inputMode={currencyDecimals === 0 ? 'numeric' : 'decimal'}
                     value={amount}
                     onChange={(e) => handleFormattedAmountChange(e, amount, setAmount)}
-                    placeholder="0,00"
+                    placeholder={currencyDecimals === 0 ? '0' : '0,00'}
                     className="w-full min-w-0 bg-transparent pr-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-hidden"
                     required
                   />
@@ -597,7 +601,7 @@ export const FixedExpensesSection: React.FC<FixedExpensesSectionProps> = ({
                       const catInfo = getCategoryInfo(cat.id, categories, language);
                       return (
                         <option key={cat.id} value={cat.id} className="dark:bg-slate-800 dark:text-white">
-                          {catInfo.label} {cat.isCustom ? `(${t.customCategoryTag})` : ''}
+                          {catInfo.label}{cat.isCustom && !CATEGORIES[cat.id] ? ` (${t.customCategoryTag})` : ''}
                         </option>
                       );
                     })}
@@ -706,6 +710,7 @@ export const FixedExpensesSection: React.FC<FixedExpensesSectionProps> = ({
                   </label>
                   <input
                     type="text"
+                    maxLength={150}
                     value={editName}
                     onChange={(e) => setEditName(e.target.value)}
                     placeholder={t.conceptFieldLabel}
@@ -726,10 +731,10 @@ export const FixedExpensesSection: React.FC<FixedExpensesSectionProps> = ({
                     </span>
                     <input
                       type="text"
-                      inputMode="decimal"
+                      inputMode={currencyDecimals === 0 ? 'numeric' : 'decimal'}
                       value={editAmount}
                       onChange={(e) => handleFormattedAmountChange(e, editAmount, setEditAmount)}
-                      placeholder="0,00"
+                      placeholder={currencyDecimals === 0 ? '0' : '0,00'}
                       className="w-full min-w-0 bg-transparent pr-3.5 py-2.5 text-sm font-bold tabular-nums text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-hidden"
                       required
                     />
@@ -751,11 +756,14 @@ export const FixedExpensesSection: React.FC<FixedExpensesSectionProps> = ({
                         {getCategoryInfo(editCategory, categories, language).label}
                       </option>
                     )}
-                    {sortedCategories.map((c) => (
-                      <option key={c.id} value={c.id} className="dark:bg-slate-800 dark:text-white">
-                        {getCategoryInfo(c.id, categories, language).label}
-                      </option>
-                    ))}
+                    {sortedCategories.map((c) => {
+                      const catInfo = getCategoryInfo(c.id, categories, language);
+                      return (
+                        <option key={c.id} value={c.id} className="dark:bg-slate-800 dark:text-white">
+                          {catInfo.label}{c.isCustom && !CATEGORIES[c.id] ? ` (${t.customCategoryTag})` : ''}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
 

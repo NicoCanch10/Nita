@@ -1,6 +1,6 @@
 import React, { useState, useId, useEffect } from 'react';
 import { CurrencyCode, FixedExpense, VariableExpense, CategoryInfo } from '../types/budget';
-import { formatCurrency } from '../utils/currency';
+import { formatCurrency, formatSavingsPercent } from '../utils/currency';
 import { getTranslations } from '../utils/languages';
 import { 
   PieChart, 
@@ -8,7 +8,8 @@ import {
   ArrowRight, 
   Sparkles,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  AlertTriangle
 } from 'lucide-react';
 
 function splitPieLabel(label: string, maxCharsPerLine: number, maxLines: number): string[] {
@@ -231,6 +232,48 @@ function layoutExternalCallouts(
   return [...prepareSide(rightItems, true), ...prepareSide(leftItems, false)];
 }
 
+export interface BudgetHealthMetrics {
+  totalFixed: number;
+  totalSavings: number;
+  savingsPct: number;
+  fixedPct: number;
+  variableAmount: number;
+  variablePct: number;
+  budgetDeficit: number;
+  hasBudgetDeficit: boolean;
+}
+
+export function computeBudgetHealthMetrics(
+  income: number,
+  savingsRate: number,
+  fixedExpenses: FixedExpense[]
+): BudgetHealthMetrics {
+  const safeIncome = typeof income === 'number' && Number.isFinite(income) && income > 0 ? income : 0;
+  const safeRate = typeof savingsRate === 'number' && Number.isFinite(savingsRate) ? Math.max(0, savingsRate) : 0;
+  const totalFixed = (fixedExpenses || []).reduce(
+    (sum, e) => sum + (Number.isFinite(Number(e?.amount)) ? Math.max(0, Number(e?.amount)) : 0),
+    0
+  );
+  const totalSavings = (safeIncome * safeRate) / 100;
+  const rawBalance = safeIncome - totalFixed - totalSavings;
+  const budgetDeficit = rawBalance < -0.005 ? Math.abs(rawBalance) : 0;
+  const hasBudgetDeficit = budgetDeficit > 0;
+  const variableAmount = Math.max(0, rawBalance);
+  const fixedPct = safeIncome > 0 ? Math.round((totalFixed / safeIncome) * 1000) / 10 : 0;
+  const variablePct = safeIncome > 0 ? Math.round((variableAmount / safeIncome) * 1000) / 10 : 0;
+
+  return {
+    totalFixed,
+    totalSavings,
+    savingsPct: safeRate,
+    fixedPct,
+    variableAmount,
+    variablePct,
+    budgetDeficit,
+    hasBudgetDeficit,
+  };
+}
+
 interface FinancialHealthSectionProps {
   income: number;
   savingsRate: number;
@@ -242,6 +285,8 @@ interface FinancialHealthSectionProps {
   exactWeeks: number;
   language?: string;
   collapsible?: boolean;
+  year?: number;
+  month?: number;
 }
 
 export const FinancialHealthSection: React.FC<FinancialHealthSectionProps> = ({
@@ -254,6 +299,8 @@ export const FinancialHealthSection: React.FC<FinancialHealthSectionProps> = ({
   daysInMonth,
   language = 'es',
   collapsible = true,
+  year,
+  month,
 }) => {
   const t = getTranslations(language);
   const chartUid = useId().replace(/:/g, '');
@@ -266,7 +313,16 @@ export const FinancialHealthSection: React.FC<FinancialHealthSectionProps> = ({
   const [simIncomeBoost, setSimIncomeBoost] = useState<number>(0);
   const [hoveredComposition, setHoveredComposition] = useState<string | null>(null);
 
-  const totalFixed = (fixedExpenses || []).reduce((sum, e) => sum + (Number(e?.amount) || 0), 0);
+  const {
+    totalFixed,
+    totalSavings,
+    savingsPct,
+    fixedPct,
+    variableAmount,
+    variablePct,
+    budgetDeficit,
+    hasBudgetDeficit,
+  } = computeBudgetHealthMetrics(income, savingsRate, fixedExpenses);
 
   const getDefaultIncomeBoostMax = (curr: CurrencyCode): number => {
     switch (curr) {
@@ -314,27 +370,20 @@ export const FinancialHealthSection: React.FC<FinancialHealthSectionProps> = ({
   useEffect(() => {
     setSimSavingReduction(0);
     setSimIncomeBoost(0);
-  }, [currency]);
+  }, [currency, year, month]);
 
   const effectiveSimSavingReduction = Math.min(simSavingReduction, fixedSliderMax);
   const effectiveSimIncomeBoost = Math.min(simIncomeBoost, incomeBoostMax);
 
-  // Distribución del porcentaje:
-  // 1º Tomar Ingreso Neto Mensual
-  // 2º Descontar el % indicado en Ahorro
-  const totalSavings = (income * savingsRate) / 100;
-  const savingsPct = Math.round(savingsRate * 100) / 100;
-
-  // 3º Distribuir entre Gastos Fijos y Gastos Variables
-  const fixedPct = income > 0 ? Math.round((totalFixed / income) * 1000) / 10 : 0;
-  const variableAmountRaw = Math.max(0, income - totalFixed - totalSavings);
-  const variablePct = income > 0 ? Math.round((variableAmountRaw / income) * 1000) / 10 : 0;
+  const savingsPctLabel = formatSavingsPercent(savingsRate);
 
   // Simulation calculations
   const simNewIncome = income + effectiveSimIncomeBoost;
   const simNewFixed = Math.max(0, totalFixed - effectiveSimSavingReduction);
   const simNewSavings = simNewIncome > 0 ? (simNewIncome * savingsRate) / 100 : 0;
-  const simNewRemaining = Math.max(0, simNewIncome - simNewFixed - simNewSavings);
+  const simRawRemaining = simNewIncome - simNewFixed - simNewSavings;
+  const simNewRemaining = Math.max(0, simRawRemaining);
+  const simDeficit = simRawRemaining < -0.005 ? Math.abs(simRawRemaining) : 0;
 
   // Percentages with priority impact: 1º Ahorro, 2º Gastos Fijos, 3º Gastos Variables
   const simSavingsPct = simNewIncome > 0 ? ((simNewSavings / simNewIncome) * 100).toFixed(1) : '0';
@@ -421,18 +470,30 @@ export const FinancialHealthSection: React.FC<FinancialHealthSectionProps> = ({
                 </div>
 
                 {/* Gastos Variables / Flexibles (Ideal: ~30%) */}
-                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 flex flex-col gap-2 sm:row-span-3 sm:grid sm:grid-rows-subgrid">
+                <div
+                  className={`p-4 rounded-xl border flex flex-col gap-2 sm:row-span-3 sm:grid sm:grid-rows-subgrid ${
+                    hasBudgetDeficit
+                      ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/70'
+                      : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200/80 dark:border-slate-700'
+                  }`}
+                >
                   <div className="flex items-start justify-between text-2xs">
                     <span className="font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{t.wantsVariable}</span>
                   </div>
                   <div className="flex items-baseline lg:items-center gap-2">
-                    <span className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tabular-nums">
+                    <span className={`text-xl sm:text-2xl font-black tabular-nums ${hasBudgetDeficit ? 'text-rose-700 dark:text-rose-400' : 'text-slate-900 dark:text-white'}`}>
                       {variablePct}%
                     </span>
                     <span className="text-xs leading-tight text-slate-500 dark:text-slate-400">{t.available}</span>
                   </div>
                   <p className="text-2xs text-slate-500 dark:text-slate-400">
-                    {t.flowForJars}
+                    {hasBudgetDeficit ? (
+                      <span className="text-rose-700 dark:text-rose-400 font-bold">
+                        {t.budgetDeficitShort.replace('{amount}', formatCurrency(budgetDeficit, currency))}
+                      </span>
+                    ) : (
+                      t.flowForJars
+                    )}
                   </p>
                 </div>
 
@@ -443,7 +504,7 @@ export const FinancialHealthSection: React.FC<FinancialHealthSectionProps> = ({
                   </div>
                   <div className="flex items-baseline lg:items-center gap-2">
                     <span className="text-xl sm:text-2xl font-black text-emerald-700 dark:text-emerald-400 tabular-nums">
-                      {savingsPct}%
+                      {savingsPctLabel}%
                     </span>
                     <span className="text-xs leading-tight text-slate-500 dark:text-slate-400">{t.savingsRateLabel}</span>
                   </div>
@@ -460,12 +521,12 @@ export const FinancialHealthSection: React.FC<FinancialHealthSectionProps> = ({
                 </span>
 
                 {(() => {
-                  const variableAmount = Math.max(0, income - totalFixed - totalSavings);
                   const pieItems = [
                     {
                       key: 'fixed',
                       label: t.tabFixed,
                       pct: Math.max(0, fixedPct),
+                      pctLabel: String(Math.max(0, fixedPct)),
                       amount: totalFixed,
                       color: '#2563eb',
                     },
@@ -473,6 +534,7 @@ export const FinancialHealthSection: React.FC<FinancialHealthSectionProps> = ({
                       key: 'variable',
                       label: t.variableExpenses,
                       pct: Math.max(0, variablePct),
+                      pctLabel: String(Math.max(0, variablePct)),
                       amount: variableAmount,
                       color: '#6366f1',
                     },
@@ -480,6 +542,7 @@ export const FinancialHealthSection: React.FC<FinancialHealthSectionProps> = ({
                       key: 'savings',
                       label: t.savingsBarTitle,
                       pct: Math.max(0, savingsPct),
+                      pctLabel: savingsPctLabel,
                       amount: totalSavings,
                       color: '#10b981',
                     },
@@ -607,7 +670,7 @@ export const FinancialHealthSection: React.FC<FinancialHealthSectionProps> = ({
                                         className="stroke-white dark:stroke-slate-900"
                                         strokeWidth="2"
                                       >
-                                        <title>{`${slice.label}: ${formatCurrency(slice.amount, currency)} (${slice.pct}%)`}</title>
+                                        <title>{`${slice.label}: ${formatCurrency(slice.amount, currency)} (${slice.pctLabel}%)`}</title>
                                       </circle>
                                     ) : (
                                       <path
@@ -617,7 +680,7 @@ export const FinancialHealthSection: React.FC<FinancialHealthSectionProps> = ({
                                         strokeWidth="2"
                                         strokeLinejoin="round"
                                       >
-                                        <title>{`${slice.label}: ${formatCurrency(slice.amount, currency)} (${slice.pct}%)`}</title>
+                                        <title>{`${slice.label}: ${formatCurrency(slice.amount, currency)} (${slice.pctLabel}%)`}</title>
                                       </path>
                                     )}
                                     {slice.labelCfg && (
@@ -748,12 +811,28 @@ export const FinancialHealthSection: React.FC<FinancialHealthSectionProps> = ({
                                   {formatCurrency(item.amount, currency)}
                                 </span>
                                 <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                                  ({item.pct}%)
+                                  ({item.pctLabel}%)
                                 </span>
                               </div>
                             </div>
                           );
                         })}
+                        {hasBudgetDeficit && (
+                          <div
+                            data-testid="budget-deficit-alert"
+                            className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-200"
+                          >
+                            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                            <div className="min-w-0 space-y-0.5">
+                              <p className="text-xs font-extrabold leading-tight">
+                                {t.budgetDeficitTitle.replace('{amount}', formatCurrency(budgetDeficit, currency))}
+                              </p>
+                              <p className="text-[11px] text-rose-700 dark:text-rose-300 leading-snug">
+                                {t.budgetDeficitDesc.replace('{amount}', formatCurrency(budgetDeficit, currency))}
+                              </p>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -920,6 +999,11 @@ export const FinancialHealthSection: React.FC<FinancialHealthSectionProps> = ({
                         </div>
                       );
                     })()}
+                    {simDeficit > 0 && (
+                      <p className="text-[11px] font-bold text-rose-700 dark:text-rose-400 pt-1">
+                        {t.budgetDeficitShort.replace('{amount}', formatCurrency(simDeficit, currency))}
+                      </p>
+                    )}
                   </div>
 
                   <div className="pt-2 border-t border-indigo-100/60 dark:border-indigo-900/60 grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3 text-xs text-center">

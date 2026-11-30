@@ -351,13 +351,15 @@ export function checkAndNotifyBrowser(
   settings: DueDateAlertSettings = DEFAULT_ALERT_SETTINGS,
   language: string = 'es',
   userId?: string | null,
-  isGuest?: boolean
+  isGuest?: boolean,
+  referenceDate?: Date
 ): void {
   if (!settings.enabled || !('Notification' in window) || Notification.permission !== 'granted') {
     return;
   }
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const now = referenceDate ?? new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const maxDays = Math.min(30, Math.max(1, settings.daysInAdvance));
 
   const formatBrowserNotif = (item: ExpenseNotification): { title: string; body: string } => {

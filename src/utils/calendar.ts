@@ -22,6 +22,24 @@ export function getDaysInMonth(year: number, month: number): number {
 }
 
 /**
+ * Normalizes an ISO YYYY-MM-DD date string to valid calendar bounds for that year/month
+ * (e.g. '2026-02-30' -> '2026-02-28'). Returns null if the format or year/month is invalid.
+ */
+export function normalizeIsoDateToMonthBounds(dateStr: string): string | null {
+  if (typeof dateStr !== 'string') return null;
+  const trimmed = dateStr.trim().split('T')[0].split(' ')[0];
+  const match = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.exec(trimmed);
+  if (!match) return null;
+  const year = parseInt(match[1], 10);
+  const monthIndex = parseInt(match[2], 10) - 1;
+  const rawDay = parseInt(match[3], 10);
+  if (year < 1970 || year > 2200) return null;
+  const maxDay = getDaysInMonth(year, monthIndex);
+  const clampedDay = Math.min(maxDay, Math.max(1, rawDay));
+  return `${String(year).padStart(4, '0')}-${match[2]}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+/**
  * Calculates exact weeks as a float
  */
 export function getExactWeeksInMonth(year: number, month: number): number {
@@ -104,6 +122,93 @@ export function clearOverbudgetJarAdjustments(
     }
   }
   return Object.keys(next).length > 0 ? next : undefined;
+}
+
+export function revertCrossMonthOverbudgetTransfer(
+  nextMonthYear: number,
+  nextMonthIndex: number,
+  diff: number,
+  nextJarAdjustments?: Record<number, number>
+): Record<number, number> | undefined {
+  if (!nextJarAdjustments) return undefined;
+  if (!Number.isFinite(diff) || diff <= 0) return nextJarAdjustments;
+  if (
+    !Number.isFinite(nextMonthYear) ||
+    !Number.isFinite(nextMonthIndex) ||
+    nextMonthIndex < 0 ||
+    nextMonthIndex > 11
+  ) {
+    return clearOverbudgetJarAdjustments(nextJarAdjustments);
+  }
+
+  const nextDaysInMonth = getDaysInMonth(nextMonthYear, nextMonthIndex);
+  const nextExtraDays = Math.max(0, nextDaysInMonth - 28);
+  const nextActiveJars = nextExtraDays > 0 ? [1, 2, 3, 4, 5] : [2, 3, 4, 5];
+  const refundPerJar = diff / nextActiveJars.length;
+
+  const next: Record<number, number> = { ...nextJarAdjustments };
+  for (const jarNum of nextActiveJars) {
+    if (next[jarNum] === undefined) continue;
+    const restored = (Number(next[jarNum]) || 0) + refundPerJar;
+    if (Math.abs(restored) < 1e-6) {
+      delete next[jarNum];
+    } else {
+      next[jarNum] = restored;
+    }
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+export interface JarAdjustmentLog {
+  date: string;
+  exceededJarTitle: string;
+  diff: number;
+  transferredToNextMonth?: boolean;
+  nextMonthKey?: string;
+}
+
+export function resolveOverbudgetJarAdjustmentLog(params: {
+  prevLog?: JarAdjustmentLog;
+  date: string;
+  exceededJarTitle: string;
+  diff: number;
+  transferredToNextMonth: boolean;
+  nextMonthKey?: string;
+}): JarAdjustmentLog {
+  const { prevLog, date, exceededJarTitle, diff, transferredToNextMonth, nextMonthKey } = params;
+
+  if (transferredToNextMonth && nextMonthKey) {
+    const accumulatedDiff =
+      prevLog?.transferredToNextMonth && prevLog.nextMonthKey === nextMonthKey
+        ? (Number(prevLog.diff) || 0) + diff
+        : diff;
+    return {
+      date,
+      exceededJarTitle,
+      diff: accumulatedDiff,
+      transferredToNextMonth: true,
+      nextMonthKey,
+    };
+  }
+
+  // Preservar los metadatos de traspaso al mes siguiente si ya hubo un traspaso previo
+  // en el mismo mes, manteniendo estrictamente las 5 claves permitidas por firestore.rules.
+  if (prevLog?.transferredToNextMonth && prevLog.nextMonthKey) {
+    return {
+      date,
+      exceededJarTitle,
+      diff: Number(prevLog.diff) || 0,
+      transferredToNextMonth: true,
+      nextMonthKey: prevLog.nextMonthKey,
+    };
+  }
+
+  return {
+    date,
+    exceededJarTitle,
+    diff,
+    transferredToNextMonth: false,
+  };
 }
 
 /**
@@ -260,10 +365,20 @@ export function calculateFiveJars(
     return variableExpenses
       .filter(exp => {
         if (!exp.date) return false;
-        const [expYear, expMonth, expDay] = exp.date.split('-').map(Number);
+        const normalizedDate = normalizeIsoDateToMonthBounds(exp.date);
+        if (normalizedDate) {
+          const [expYear, expMonth, expDay] = normalizedDate.split('-').map(Number);
+          return expYear === year && (expMonth - 1) === month && expDay >= startDay && expDay <= endDay;
+        }
+        const [expYear, expMonth, rawDay] = exp.date.split('-').map(Number);
+        if (!Number.isFinite(expYear) || !Number.isFinite(expMonth) || !Number.isFinite(rawDay)) return false;
+        const expDay = Math.min(daysInMonth, Math.max(1, rawDay));
         return expYear === year && (expMonth - 1) === month && expDay >= startDay && expDay <= endDay;
       })
-      .reduce((sum, exp) => sum + (Number(exp.amount) || 0), 0);
+      .reduce((sum, exp) => {
+        const amt = Number(exp.amount);
+        return sum + (Number.isFinite(amt) && amt >= 0 ? amt : 0);
+      }, 0);
   };
 
   const ranges = getMonthJarRanges(year, month, extraDaysPosition, labels);

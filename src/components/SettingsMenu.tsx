@@ -39,17 +39,13 @@ import {
   Eye,
   EyeOff,
   AlertCircle,
-  Loader2,
-  Download,
-  RotateCcw
+  Loader2
 } from 'lucide-react';
 import { validatePasswordFormat } from '../services/authAccountService';
 
 interface SettingsMenuProps {
   currency: CurrencyCode;
   onCurrencyChange: (currency: CurrencyCode) => void;
-  onExport?: () => void;
-  onReset?: () => void;
   theme: ThemeMode;
   onToggleTheme: (mode: ThemeMode) => void;
   onOpenOnboarding: () => void;
@@ -72,8 +68,6 @@ interface SettingsMenuProps {
 export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   currency,
   onCurrencyChange,
-  onExport,
-  onReset,
   theme,
   onToggleTheme,
   onOpenOnboarding,
@@ -840,42 +834,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
               </div>
             ) : null}
 
-            {/* 8. Gestión de Datos del Mes (CSV / Restablecer) */}
-            {(onExport || onReset) && (
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {onExport && (
-                  <button
-                    type="button"
-                    data-testid="settings-export-csv-btn"
-                    onClick={() => {
-                      setIsOpen(false);
-                      onExport();
-                    }}
-                    className="w-full flex items-center justify-center gap-1.5 py-2.5 px-3 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 font-bold rounded-xl transition-colors cursor-pointer text-2xs border border-slate-200 dark:border-slate-700 shadow-2xs"
-                  >
-                    <Download className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                    <span className="truncate">{t.exportCsvBtn}</span>
-                  </button>
-                )}
-
-                {onReset && (
-                  <button
-                    type="button"
-                    data-testid="settings-reset-month-btn"
-                    onClick={() => {
-                      setIsOpen(false);
-                      onReset();
-                    }}
-                    className="w-full flex items-center justify-center gap-1.5 py-2.5 px-3 bg-rose-50/70 hover:bg-rose-100 dark:bg-rose-950/30 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 font-bold rounded-xl transition-colors cursor-pointer text-2xs border border-rose-200 dark:border-rose-900/60 shadow-2xs"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{t.resetMonthBtn}</span>
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* 9. Instructivo y Guía Paso a Paso */}
+            {/* 8. Instructivo y Guía Paso a Paso */}
             <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
