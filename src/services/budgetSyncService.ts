@@ -1127,6 +1127,32 @@ export async function saveGlobalCategoriesToFirestore(
 }
 
 /**
+ * Fetches authoritative global categories from Firestore (/users/{userId}/categories/global)
+ * Returns CategoryInfo[] if the document exists, or null if it has not been created yet.
+ * Re-throws on network/permission errors so callers do not falsely declare 'synced'.
+ */
+export async function fetchGlobalCategoriesFromFirestore(
+  userId: string
+): Promise<CategoryInfo[] | null> {
+  verifyUserAuthorization(userId);
+  const path = `users/${userId}/categories/global`;
+  try {
+    const catsRef = doc(db, 'users', userId, 'categories', 'global');
+    const catsSnap = await withTimeout(getDoc(catsRef), 25000);
+    if (!catsSnap.exists()) {
+      return null;
+    }
+    const cData = catsSnap.data() as UserCategoriesDoc;
+    if (cData && Array.isArray(cData.categories)) {
+      return cData.categories.map(normalizeDefaultCategoryLabel);
+    }
+    return null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+/**
  * Saves user preferences (e.g. currency) to Firestore with timeout guard
  */
 export async function saveUserPreferencesToFirestore(

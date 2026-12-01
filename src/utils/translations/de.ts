@@ -239,7 +239,6 @@ export const DE_TRANSLATIONS: Translations = {
   guestBannerAction: 'Anmelden oder Konto erstellen zum Synchronisieren',
 
   appAutoUpdatedToast: 'NITA wurde automatisch auf die neueste Version aktualisiert!',
-  summaryBarEditIncomeTitle: 'Einkommen und Sparquote in der Gesamtübersicht bearbeiten',
   mobileNavAria: 'Mobile Navigation',
 
   settingsButtonTitle: 'App-Einstellungen',
@@ -359,4 +358,11 @@ export const DE_TRANSLATIONS: Translations = {
   conflictDetectedAtLabel: 'Erkannt:',
   conflictResolvingBtn: 'Wird angewendet...',
   conflictResolveError: 'Konfliktlösung fehlgeschlagen. Prüfe deine Verbindung oder den verfügbaren Speicher und versuche es erneut.',
+
+  pwaUpdateReady: 'Neue Version bereit! Tippe auf "Jetzt aktualisieren"',
+  pwaUpdateFound: 'Neue Version gefunden! Tippe auf "Jetzt aktualisieren"',
+  pwaUpToDate: 'Du nutzt bereits die neueste Version von NITA!',
+  pwaUpdateCheckedOk: 'Erfolgreich geprüft. Version ist aktuell.',
+  pwaUpdatingProgress: 'NITA wird aktualisiert...',
+  pwaClearingCache: 'Cache wird geleert und neu geladen...',
 };

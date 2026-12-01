@@ -239,7 +239,6 @@ export const IT_TRANSLATIONS: Translations = {
   guestBannerAction: 'Accedi o Crea account per sincronizzare',
 
   appAutoUpdatedToast: 'NITA si è aggiornato automaticamente all\'ultima versione!',
-  summaryBarEditIncomeTitle: 'Modifica reddito e risparmio in Vista Completa',
   mobileNavAria: 'Navigazione mobile',
 
   settingsButtonTitle: 'Impostazioni dell\'applicazione',
@@ -359,4 +358,11 @@ export const IT_TRANSLATIONS: Translations = {
   conflictDetectedAtLabel: 'Rilevato:',
   conflictResolvingBtn: 'Applicazione...',
   conflictResolveError: 'Impossibile completare la risoluzione. Verifica la connessione o lo spazio disponibile e riprova.',
+
+  pwaUpdateReady: 'Nuova versione pronta! Tocca "Aggiorna ora"',
+  pwaUpdateFound: 'Nuova versione trovata! Tocca "Aggiorna ora"',
+  pwaUpToDate: 'Hai già l\'ultima versione di NITA!',
+  pwaUpdateCheckedOk: 'Verifica completata. Versione aggiornata.',
+  pwaUpdatingProgress: 'Aggiornamento di NITA...',
+  pwaClearingCache: 'Pulizia cache e ricaricamento...',
 };

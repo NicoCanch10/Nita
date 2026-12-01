@@ -20,6 +20,12 @@ import {
   parseCategories,
 } from '../src/services/budgetSyncService';
 import { logFirestoreListenerError, handleFirestoreError, OperationType } from '../src/lib/firebase';
+import {
+  LocalPersistenceController,
+  shouldWaitForInitialOnlineSync,
+  finalizeManualSyncStatus,
+} from '../src/utils/persistenceController';
+import { createFreshMonthData, saveBudgetState, resolveStorageKeys } from '../src/utils/storage';
 import { CategoryManagerModal } from '../src/components/CategoryManagerModal';
 import { FixedExpensesSection } from '../src/components/FixedExpensesSection';
 import { DailyExpensesSection } from '../src/components/DailyExpensesSection';
@@ -287,5 +293,104 @@ describe('NITA — Auditoría Crítica y Media: Soluciones y Regresiones', () =>
       /export function subscribeToUserProfile\(\s*userId: string,\s*onProfileUpdate:[^,]+,\s*onError\?:/.test(subSection),
       'subscribeToUserProfile debe admitir callback opcional onError'
     );
+  });
+
+  test('6. Alta: index.css define --text-2xs y --text-3xs en @theme para Tailwind v4', () => {
+    const cssSource = fs.readFileSync(path.join(process.cwd(), 'src/index.css'), 'utf8');
+    assert.ok(cssSource.includes('@theme {'), 'src/index.css debe definir bloque @theme');
+    assert.ok(/--text-2xs\s*:\s*0\.6875rem\s*;/.test(cssSource), 'Debe definir --text-2xs en @theme');
+    assert.ok(/--text-3xs\s*:\s*0\.625rem\s*;/.test(cssSource), 'Debe definir --text-3xs en @theme');
+    assert.ok(cssSource.includes('--text-2xs--line-height'), 'Debe definir line-height para text-2xs');
+    assert.ok(cssSource.includes('--text-3xs--line-height'), 'Debe definir line-height para text-3xs');
+  });
+
+  test('7. Alta: sincronización manual tras onError del listener NO bloquea la pantalla y desbloquea estado synced al completarse', () => {
+    const mockStore = new Map<string, string>();
+    const prevLS = (globalThis as any).localStorage;
+    (globalThis as any).localStorage = {
+      getItem: (k: string) => (mockStore.has(k) ? mockStore.get(k)! : null),
+      setItem: (k: string, v: string) => { mockStore.set(k, String(v)); },
+      removeItem: (k: string) => { mockStore.delete(k); },
+      clear: () => { mockStore.clear(); },
+    };
+
+    try {
+      // 1) Durante sincronización manual activa tras un error de listener (isCloudSyncReady = false, syncStatus = 'syncing', isSyncingManual = true),
+      // shouldWaitForInitialOnlineSync NO debe bloquear la app con authSyncingFinances
+      assert.equal(
+        shouldWaitForInitialOnlineSync({
+          hasUser: true,
+          userUid: 'u_manual',
+          authCurrentUid: 'u_manual',
+          isCloudSyncReady: false,
+          isSyncingManual: true,
+          isOnline: true,
+          isOfflineSession: false,
+          isFirebaseAuthActive: true,
+          syncStatus: 'syncing',
+        }),
+        false,
+        'La sincronización manual no debe activar isWaitingInitialOnlineSync ni desmontar la app'
+      );
+
+      // 2) Al finalizar con éxito las operaciones en la nube aunque isCloudSyncReady fuera false,
+      // finalizeManualSyncStatus debe marcar nextIsCloudSyncReady = true y nextSyncStatus = 'synced'
+      const uid = 'u_manual_ok';
+      const controller = new LocalPersistenceController(uid, false, false);
+      const snapshot = {
+        month: 10,
+        year: 2026,
+        currency: 'ARS' as const,
+        monthsData: { '2026-11': createFreshMonthData() },
+      };
+      const outcomeOk = finalizeManualSyncStatus({
+        controller,
+        userId: uid,
+        currentSnapshot: snapshot,
+        hasUploadErrors: false,
+        catUploadError: false,
+        remotePullFailed: false,
+        remainingQueueCount: 0,
+        isOnline: true,
+        isOfflineSession: false,
+        hasPendingSyncFn: () => false,
+        unresolvedConflictCount: 0,
+        currentCloudSyncReady: false,
+      });
+
+      assert.equal(outcomeOk.nextIsCloudSyncReady, true, 'Debe habilitar isCloudSyncReady tras sincronización manual exitosa');
+      assert.equal(outcomeOk.nextSyncStatus, 'synced', 'Debe resolver en estado synced cuando no hay errores ni pendientes');
+      assert.equal(outcomeOk.isPersistedLocally, true);
+      const { dataKey } = resolveStorageKeys(uid, false);
+      assert.ok(dataKey && mockStore.has(dataKey), 'Debe garantizar snapshot persistido en localStorage');
+
+      // 3) Si falla alguna operación de red (ej. remotePullFailed = true), NO habilita isCloudSyncReady y devuelve 'error'
+      const controllerFail = new LocalPersistenceController('u_manual_fail', false, true);
+      saveBudgetState(snapshot, 'u_manual_fail', false);
+      const outcomeFail = finalizeManualSyncStatus({
+        controller: controllerFail,
+        userId: 'u_manual_fail',
+        currentSnapshot: snapshot,
+        hasUploadErrors: false,
+        catUploadError: false,
+        remotePullFailed: true,
+        remainingQueueCount: 0,
+        isOnline: true,
+        isOfflineSession: false,
+        hasPendingSyncFn: () => false,
+        unresolvedConflictCount: 0,
+        currentCloudSyncReady: false,
+      });
+      assert.equal(outcomeFail.nextIsCloudSyncReady, false);
+      assert.equal(outcomeFail.nextSyncStatus, 'error');
+    } finally {
+      (globalThis as any).localStorage = prevLS;
+    }
+  });
+
+  test('8. Se eliminó el bloque resumen superior no solicitado de las pestañas secundarias', () => {
+    const appSource = fs.readFileSync(path.join(process.cwd(), 'src/App.tsx'), 'utf8');
+    assert.equal(appSource.includes("activeTab !== 'all'"), false, 'No debe renderizar la barra resumen de activeTab !== all');
+    assert.equal(appSource.includes('summaryBarEditIncomeTitle'), false, 'No debe quedar código de summaryBarEditIncomeTitle');
   });
 });

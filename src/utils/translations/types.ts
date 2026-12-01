@@ -260,7 +260,6 @@ export interface Translations {
 
   // App Toast & Summary Bar
   appAutoUpdatedToast: string;
-  summaryBarEditIncomeTitle: string;
   mobileNavAria: string;
 
   // Settings Account, Sync, Password, Updates & Version
@@ -386,4 +385,12 @@ export interface Translations {
   conflictDetectedAtLabel: string;
   conflictResolvingBtn: string;
   conflictResolveError: string;
+
+  // PWA Update Status Messages
+  pwaUpdateReady: string;
+  pwaUpdateFound: string;
+  pwaUpToDate: string;
+  pwaUpdateCheckedOk: string;
+  pwaUpdatingProgress: string;
+  pwaClearingCache: string;
 }

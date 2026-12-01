@@ -239,7 +239,6 @@ export const CA_TRANSLATIONS: Translations = {
   guestBannerAction: 'Iniciar sessió o Crear compte per sincronitzar',
 
   appAutoUpdatedToast: 'NITA s\'ha actualitzat automàticament a l\'última versió!',
-  summaryBarEditIncomeTitle: 'Editar ingrés i estalvi a Vista Completa',
   mobileNavAria: 'Navegació mòbil',
 
   settingsButtonTitle: 'Configuració de l\'aplicació',
@@ -359,4 +358,11 @@ export const CA_TRANSLATIONS: Translations = {
   conflictDetectedAtLabel: 'Detectat:',
   conflictResolvingBtn: 'Aplicant...',
   conflictResolveError: 'No s\'ha pogut completar la resolució. Comprova la connexió o l\'emmagatzematge disponible i torna-ho a provar.',
+
+  pwaUpdateReady: 'Nova versió a punt! Toca "Actualitzar ara"',
+  pwaUpdateFound: 'Nova versió trobada! Toca "Actualitzar ara"',
+  pwaUpToDate: 'Ja tens l\'última versió de NITA!',
+  pwaUpdateCheckedOk: 'Comprovat correctament. Versió al dia.',
+  pwaUpdatingProgress: 'Actualitzant NITA...',
+  pwaClearingCache: 'Netejant la memòria cau i recarregant...',
 };

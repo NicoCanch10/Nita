@@ -34,11 +34,20 @@ if (typeof (globalThis as any).localStorage === 'undefined') {
   (globalThis as any).localStorage = new MockLocalStorage();
 }
 
+if (typeof (globalThis as any).window === 'undefined') {
+  (globalThis as any).window = globalThis;
+}
+
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { 
   getExpenseNotifications, 
   DueDateAlertSettings, 
-  DEFAULT_ALERT_SETTINGS 
+  DEFAULT_ALERT_SETTINGS,
+  isPushPromptDismissed,
+  dismissPushPrompt
 } from '../src/utils/notifications';
+import { NotificationCenter } from '../src/components/NotificationCenter';
 import { FixedExpense } from '../src/types/budget';
 
 describe('NITA — Notificaciones de vencimientos entre meses (Octubre vs Noviembre)', () => {
@@ -361,5 +370,115 @@ describe('NITA — Notificaciones de vencimientos entre meses (Octubre vs Noviem
     assert.equal(notifs[1].daysLeft, 3);
     assert.equal(notifs[1].isNextMonth, true);
     assert.equal(notifs[1].monthName, 'Noviembre');
+  });
+
+  test('8. Banner de activar notificaciones tiene botón X en esquina superior derecha y persiste su cierre por usuario', () => {
+    const uid = 'uid_notif_banner_test';
+    assert.equal(isPushPromptDismissed(uid, false), false);
+
+    const htmlOpen = renderToStaticMarkup(
+      React.createElement(NotificationCenter, {
+        expenses: [],
+        categories: [],
+        currency: 'ARS',
+        currentDay: 15,
+        onTogglePaid: () => {},
+        language: 'es',
+        userId: uid,
+        isGuestMode: false,
+        initialOpen: true,
+      })
+    );
+
+    assert.equal(htmlOpen.includes('data-testid="dismiss-push-prompt-btn"'), true, 'Debe renderizar el botón X para cerrar el cuadro');
+    assert.equal(htmlOpen.includes('top-1.5 right-1.5'), true, 'El botón X debe ubicarse en la esquina superior derecha');
+    assert.equal(htmlOpen.includes('Activa las notificaciones del navegador'), true, 'Debe mostrar el cuadro antes de cerrarlo');
+
+    dismissPushPrompt(uid, false);
+    assert.equal(isPushPromptDismissed(uid, false), true, 'Debe persistir el cierre del cuadro para el usuario');
+    assert.equal(isPushPromptDismissed('otro_uid', false), false, 'El cierre no debe afectar a otro usuario');
+    assert.equal(isPushPromptDismissed(undefined, true), false, 'El cierre no debe afectar al modo invitado');
+
+    const htmlDismissed = renderToStaticMarkup(
+      React.createElement(NotificationCenter, {
+        expenses: [],
+        categories: [],
+        currency: 'ARS',
+        currentDay: 15,
+        onTogglePaid: () => {},
+        language: 'es',
+        userId: uid,
+        isGuestMode: false,
+        initialOpen: true,
+      })
+    );
+
+    assert.equal(htmlDismissed.includes('data-testid="dismiss-push-prompt-btn"'), false, 'Tras cerrar el cuadro no debe volver a mostrarse');
+    assert.equal(htmlDismissed.includes('Activa las notificaciones del navegador'), false, 'El cuadro de activar notificaciones debe permanecer cerrado');
+  });
+
+  test('9. Disposición de cada aviso en NotificationCenter: fila superior (vencimiento + Marcar Pagado) y fila inferior (nombre, categoría, importe, día)', () => {
+    const now = new Date();
+    const todayDay = now.getDate();
+
+    const html = renderToStaticMarkup(
+      React.createElement(NotificationCenter, {
+        expenses: [
+          {
+            id: 'exp_layout_1',
+            name: 'Servicio Internet',
+            amount: 32500,
+            category: 'services',
+            dueDate: todayDay,
+            isPaid: false,
+          },
+        ],
+        categories: [{ id: 'services', label: 'Servicios', color: '#0284c7' }],
+        currency: 'ARS',
+        currentDay: todayDay,
+        onTogglePaid: () => {},
+        language: 'es',
+        year: now.getFullYear(),
+        month: now.getMonth(),
+        initialOpen: true,
+      })
+    );
+
+    const cardStart = html.indexOf('data-testid="notification-center-item"');
+    assert.notEqual(cardStart, -1, 'Debe renderizar el aviso');
+    const cardHtml = html.slice(cardStart);
+
+    const dueBadgeIdx = cardHtml.indexOf('¡Vence hoy!');
+    const markPaidIdx = cardHtml.indexOf('Marcar Pagado');
+    const nameIdx = cardHtml.indexOf('Servicio Internet');
+    const catIdx = cardHtml.indexOf('Servicios');
+    const amountIdx = cardHtml.indexOf('32.500');
+    const dueDayIdx = cardHtml.indexOf(`Vence día: ${todayDay}`);
+
+    assert.ok(dueBadgeIdx !== -1 && markPaidIdx !== -1 && nameIdx !== -1 && catIdx !== -1 && amountIdx !== -1 && dueDayIdx !== -1);
+    assert.ok(dueBadgeIdx < markPaidIdx, 'El cartel de vencimiento debe ir arriba a la izquierda y Marcar Pagado arriba a la derecha');
+    assert.ok(markPaidIdx < nameIdx, 'El nombre debe ir debajo de la fila superior');
+    assert.ok(nameIdx < catIdx, 'La categoría debe ir a la derecha del nombre');
+    assert.ok(catIdx < amountIdx, 'El importe debe ir a la derecha de la categoría');
+    assert.ok(amountIdx < dueDayIdx, 'El día de vencimiento debe ir a la derecha del importe');
+    assert.equal(cardHtml.includes('text-sm'), true, 'Debe conservar el tamaño de letra de 14px (text-sm)');
+  });
+
+  test('10. Subtítulo del encabezado de NotificationCenter muestra "<N> días antes y el mismo día"', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(NotificationCenter, {
+        expenses: [],
+        categories: [],
+        currency: 'ARS',
+        currentDay: 15,
+        onTogglePaid: () => {},
+        alertSettings: { enabled: true, daysInAdvance: 7 },
+        language: 'es',
+        initialOpen: true,
+      })
+    );
+
+    assert.equal(html.includes('>7 días antes y el mismo día<'), true);
+    assert.equal(html.includes('Alertas 7 días antes'), false);
   });
 });

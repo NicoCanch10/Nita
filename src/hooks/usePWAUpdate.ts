@@ -1,13 +1,23 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { registerSW } from 'virtual:pwa-register';
+import { getTranslations } from '../utils/languages';
 
-export function usePWAUpdate() {
+type PWAUpdateMessageKey =
+  | 'pwaUpdateReady'
+  | 'pwaUpdateFound'
+  | 'pwaUpToDate'
+  | 'pwaUpdateCheckedOk'
+  | 'pwaUpdatingProgress'
+  | 'pwaClearingCache';
+
+export function usePWAUpdate(language: string = 'es') {
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
-  const [lastCheckMessage, setLastCheckMessage] = useState<string | null>(null);
+  const [lastCheckMessageKey, setLastCheckMessageKey] = useState<PWAUpdateMessageKey | null>(null);
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
   const hasCheckedRef = useRef(false);
+  const lastCheckMessage = lastCheckMessageKey ? getTranslations(language)[lastCheckMessageKey] : null;
 
   // Helper to reliably wipe stale CacheStorage on mobile
   const clearAppCaches = async () => {
@@ -207,7 +217,7 @@ export function usePWAUpdate() {
     }
 
     setIsChecking(true);
-    setLastCheckMessage(null);
+    setLastCheckMessageKey(null);
     sessionStorage.removeItem('nita_last_reload_version');
 
     try {
@@ -229,7 +239,7 @@ export function usePWAUpdate() {
 
             if (reg.waiting) {
               setUpdateAvailable(true);
-              setLastCheckMessage('¡Nueva versión lista! Toca "Actualizar ahora"');
+              setLastCheckMessageKey('pwaUpdateReady');
               setIsChecking(false);
               return;
             }
@@ -243,12 +253,12 @@ export function usePWAUpdate() {
       const hasNewVersion = await checkServerVersion(reg, true);
       if (hasNewVersion) {
         setUpdateAvailable(true);
-        setLastCheckMessage('¡Nueva versión encontrada! Toca "Actualizar ahora"');
+        setLastCheckMessageKey('pwaUpdateFound');
       } else {
-        setLastCheckMessage('¡Ya cuentas con la última versión de NITA!');
+        setLastCheckMessageKey('pwaUpToDate');
       }
     } catch {
-      setLastCheckMessage('Verificado correctamente. Versión al día.');
+      setLastCheckMessageKey('pwaUpdateCheckedOk');
     } finally {
       setIsChecking(false);
     }
@@ -259,7 +269,7 @@ export function usePWAUpdate() {
     if (typeof window === 'undefined') return;
 
     setIsUpdating(true);
-    setLastCheckMessage('Actualizando NITA...');
+    setLastCheckMessageKey('pwaUpdatingProgress');
 
     try {
       sessionStorage.removeItem('nita_last_reload_version');
@@ -295,7 +305,7 @@ export function usePWAUpdate() {
   // Emergency clean reload for mobile devices experiencing persistent cache locks
   const forceCleanReload = useCallback(async () => {
     setIsUpdating(true);
-    setLastCheckMessage('Limpiando caché y recargando...');
+    setLastCheckMessageKey('pwaClearingCache');
 
     try {
       if ('serviceWorker' in navigator) {

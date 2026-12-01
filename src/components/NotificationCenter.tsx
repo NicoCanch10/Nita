@@ -7,7 +7,9 @@ import {
   sendBrowserNotification,
   DueDateAlertSettings,
   DEFAULT_ALERT_SETTINGS,
-  getAlertSettingsDescription
+  getAlertSettingsDescription,
+  isPushPromptDismissed,
+  dismissPushPrompt
 } from '../utils/notifications';
 import { formatCurrency, getCategoryInfo } from '../utils/currency';
 import { getTranslations } from '../utils/languages';
@@ -37,6 +39,7 @@ interface NotificationCenterProps {
   nextMonth?: number;
   userId?: string | null;
   isGuestMode?: boolean;
+  initialOpen?: boolean;
 }
 
 export const NotificationCenter: React.FC<NotificationCenterProps> = ({
@@ -54,13 +57,21 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   nextMonth,
   userId,
   isGuestMode,
+  initialOpen = false,
 }) => {
   const t = getTranslations(language);
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(initialOpen);
   const [permission, setPermission] = useState<string>(
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'default'
   );
+  const [isPushPromptDismissedState, setIsPushPromptDismissedState] = useState<boolean>(() =>
+    isPushPromptDismissed(userId, isGuestMode)
+  );
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setIsPushPromptDismissedState(isPushPromptDismissed(userId, isGuestMode));
+  }, [userId, isGuestMode]);
 
   const notifications = getExpenseNotifications(
     expenses,
@@ -109,6 +120,11 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
       );
       checkAndNotifyBrowser(notifications, alertSettings, language, userId, isGuestMode);
     }
+  };
+
+  const handleDismissPushPrompt = () => {
+    dismissPushPrompt(userId, isGuestMode);
+    setIsPushPromptDismissedState(true);
   };
 
   return (
@@ -166,8 +182,8 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
           </div>
 
           {/* Browser / Device Push Permission Banner */}
-          {permission !== 'granted' && (
-            <div className="p-3 bg-indigo-50/80 dark:bg-indigo-950/60 border-b border-indigo-100 dark:border-indigo-900 text-xs text-indigo-900 dark:text-indigo-200 flex items-center justify-between gap-2">
+          {permission !== 'granted' && !isPushPromptDismissedState && (
+            <div className="relative p-3 pr-9 bg-indigo-50/80 dark:bg-indigo-950/60 border-b border-indigo-100 dark:border-indigo-900 text-xs text-indigo-900 dark:text-indigo-200 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                 <span className="text-2xs font-semibold leading-tight">
@@ -180,6 +196,16 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                 className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-2xs font-extrabold rounded-lg transition-colors cursor-pointer shrink-0 shadow-2xs"
               >
                 {t.enableNotificationsBtn}
+              </button>
+              <button
+                type="button"
+                onClick={handleDismissPushPrompt}
+                title={t.dismissAlert}
+                aria-label={t.dismissAlert}
+                data-testid="dismiss-push-prompt-btn"
+                className="absolute top-1.5 right-1.5 p-1 text-indigo-400 hover:text-indigo-700 dark:text-indigo-300/70 dark:hover:text-indigo-100 hover:bg-indigo-100/70 dark:hover:bg-indigo-900/50 rounded-lg transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
@@ -199,7 +225,8 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                 return (
                   <div
                     key={`${item.expenseId}-${item.type}`}
-                    className={`p-3.5 flex items-start justify-between gap-3 transition-colors ${
+                    data-testid="notification-center-item"
+                    className={`p-3.5 flex flex-col gap-2 transition-colors ${
                       isToday
                         ? 'bg-rose-50/50 dark:bg-rose-950/20'
                         : item.type === 'in_3_days'
@@ -207,58 +234,57 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                         : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                     }`}
                   >
-                    <div className="min-w-0 flex-1">
-                      {/* Badge Tag */}
-                      <div className="flex items-center gap-1.5 mb-1 flex-wrap">
-                        {isToday ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-extrabold bg-rose-600 text-white animate-pulse">
-                            <AlertTriangle className="w-3 h-3" />
-                            {item.message}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
-                            <Calendar className="w-3 h-3" />
-                            {item.message}
-                          </span>
-                        )}
+                    {/* Top Row: Due badge (top-left) + Mark as paid button (top-right) */}
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      {isToday ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-extrabold bg-rose-600 text-white animate-pulse">
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          <span>{item.message}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+                          <Calendar className="w-3 h-3 shrink-0" />
+                          <span>{item.message}</span>
+                        </span>
+                      )}
 
-                        <span
-                          className="px-1.5 py-0.5 rounded text-[10px] leading-tight font-bold"
-                          style={{
-                            backgroundColor: `${cat.color}15`,
-                            color: cat.color,
-                          }}
-                        >
-                          {cat.label}
-                        </span>
-                      </div>
-
-                      {/* Name & Amount */}
-                      <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                        {item.name}
-                      </p>
-                      
-                      <div className="w-full flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-sm leading-snug text-slate-500 dark:text-slate-400 mt-0.5">
-                        <span className="font-black text-slate-800 dark:text-slate-200 tabular-nums">
-                          {formatCurrency(item.amount, currency)}
-                        </span>
-                        <span className="min-w-0">
-                          {t.dueDayShort}: {item.dueDate}
-                          {item.isNextMonth && item.monthName ? ` (${item.monthName})` : ''}
-                        </span>
-                      </div>
+                      {/* Quick Pay Action */}
+                      <button
+                        type="button"
+                        onClick={() => onTogglePaid(item.expenseId, item.monthKey)}
+                        className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-2xs font-bold rounded-xl transition-colors cursor-pointer shrink-0 shadow-2xs"
+                        title={t.markPaid}
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>{t.markPaidBtn}</span>
+                      </button>
                     </div>
 
-                    {/* Quick Pay Action */}
-                    <button
-                      type="button"
-                      onClick={() => onTogglePaid(item.expenseId, item.monthKey)}
-                      className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-2xs font-bold rounded-xl transition-colors cursor-pointer shrink-0 shadow-2xs"
-                      title={t.markPaid}
-                    >
-                      <Check className="w-3 h-3" />
-                      <span>{t.markPaidBtn}</span>
-                    </button>
+                    {/* Bottom Row: Name -> Category -> Amount -> Due Day */}
+                    <div className="w-full flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-sm leading-snug">
+                      <span className="font-bold text-slate-900 dark:text-white min-w-0 break-words">
+                        {item.name}
+                      </span>
+
+                      <span
+                        className="px-1.5 py-0.5 rounded text-[10px] leading-tight font-bold shrink-0"
+                        style={{
+                          backgroundColor: `${cat.color}15`,
+                          color: cat.color,
+                        }}
+                      >
+                        {cat.label}
+                      </span>
+
+                      <span className="font-black text-slate-800 dark:text-slate-200 tabular-nums whitespace-nowrap shrink-0">
+                        {formatCurrency(item.amount, currency)}
+                      </span>
+
+                      <span className="min-w-0 text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                        {t.dueDayShort}: {item.dueDate}
+                        {item.isNextMonth && item.monthName ? ` (${item.monthName})` : ''}
+                      </span>
+                    </div>
                   </div>
                 );
               })

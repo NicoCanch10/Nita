@@ -189,8 +189,9 @@ service cloud.firestore {
             && (n <= 7 || (isValidCategoryItem(cats[7])
             && (n <= 8 || (isValidCategoryItem(cats[8])
             && (n <= 9 || (isValidCategoryItem(cats[9])
-            && (n <= 10 || isValidCategoryItem(cats[n - 1]))
-            )))))))))))))))))))
+            && (n <= 10 || (isValidCategoryItem(cats[10])
+            && (n <= 11 || isValidCategoryItem(cats[n - 1]))
+            )))))))))))))))))))))
         );
     }
 
@@ -214,8 +215,9 @@ service cloud.firestore {
             && (n <= 7 || (isValidFixedExpense(list[7])
             && (n <= 8 || (isValidFixedExpense(list[8])
             && (n <= 9 || (isValidFixedExpense(list[9])
-            && (n <= 10 || isValidFixedExpense(list[n - 1]))
-            )))))))))))))))))))
+            && (n <= 10 || (isValidFixedExpense(list[10])
+            && (n <= 11 || isValidFixedExpense(list[n - 1]))
+            )))))))))))))))))))))
         );
     }
 
@@ -239,8 +241,9 @@ service cloud.firestore {
             && (n <= 7 || (isValidVariableExpense(list[7])
             && (n <= 8 || (isValidVariableExpense(list[8])
             && (n <= 9 || (isValidVariableExpense(list[9])
-            && (n <= 10 || isValidVariableExpense(list[n - 1]))
-            )))))))))))))))))))
+            && (n <= 10 || (isValidVariableExpense(list[10])
+            && (n <= 11 || isValidVariableExpense(list[n - 1]))
+            )))))))))))))))))))))
         );
     }
 

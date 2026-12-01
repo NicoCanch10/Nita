@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { Download, Smartphone, Monitor, X, Share2, Sparkles } from 'lucide-react';
 
@@ -190,6 +190,17 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ language = '
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuideModal, setShowGuideModal] = useState(false);
 
+  useEffect(() => {
+    if (!showGuideModal) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowGuideModal(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showGuideModal]);
+
   // If already running as an installed PWA on home screen, hide the install button
   if (isInstalled) {
     return null;
@@ -226,30 +237,39 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ language = '
         <button
           type="button"
           onClick={() => setShowGuideModal(true)}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold rounded-xl transition-colors cursor-pointer border border-blue-200 shadow-2xs whitespace-nowrap"
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/70 text-blue-700 dark:text-blue-300 text-xs font-semibold rounded-xl transition-colors cursor-pointer border border-blue-200 dark:border-blue-800/80 shadow-2xs whitespace-nowrap"
           title={txt.downloadAsApp}
         >
-          <Download className="w-3.5 h-3.5 text-blue-600" />
+          <Download className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
           <span>{txt.downloadAsApp}</span>
         </button>
       )}
 
       {/* Guide Modal: Step-by-step instructions for Smartphone and PC */}
       {showGuideModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pwa-install-guide-title"
+          onClick={() => setShowGuideModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh]"
+          >
             
             {/* Modal Header */}
-            <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between">
+            <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-blue-50 text-blue-600 rounded-xl">
+                <div className="p-2 bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 rounded-xl">
                   <Download className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">
+                  <h3 id="pwa-install-guide-title" className="text-base font-bold text-slate-900 dark:text-white">
                     {txt.title}
                   </h3>
-                  <p className="text-2xs text-slate-500">
+                  <p className="text-2xs text-slate-500 dark:text-slate-400">
                     {txt.subtitle}
                   </p>
                 </div>
@@ -258,22 +278,23 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ language = '
               <button
                 type="button"
                 onClick={() => setShowGuideModal(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                aria-label={txt.closeBtn}
+                className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Modal Body: Instructions by device */}
-            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto text-xs text-slate-700">
+            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto text-xs text-slate-700 dark:text-slate-300">
               
               {/* Option 1: Android */}
-              <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl space-y-2">
-                <div className="flex items-center gap-2 font-bold text-slate-900">
-                  <Smartphone className="w-4 h-4 text-emerald-600" />
+              <div className="p-3.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 rounded-xl space-y-2">
+                <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
+                  <Smartphone className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   <span>{txt.androidTitle}</span>
                 </div>
-                <ol className="list-decimal list-inside space-y-1 text-slate-600 pl-1 leading-relaxed">
+                <ol className="list-decimal list-inside space-y-1 text-slate-600 dark:text-slate-300 pl-1 leading-relaxed">
                   <li>{txt.androidStep1}</li>
                   <li>{txt.androidStep2}</li>
                   <li>{txt.androidStep3}</li>
@@ -281,12 +302,12 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ language = '
               </div>
 
               {/* Option 2: iPhone / iPad */}
-              <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl space-y-2">
-                <div className="flex items-center gap-2 font-bold text-slate-900">
-                  <Share2 className="w-4 h-4 text-blue-600" />
+              <div className="p-3.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 rounded-xl space-y-2">
+                <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
+                  <Share2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                   <span>{txt.iosTitle}</span>
                 </div>
-                <ol className="list-decimal list-inside space-y-1 text-slate-600 pl-1 leading-relaxed">
+                <ol className="list-decimal list-inside space-y-1 text-slate-600 dark:text-slate-300 pl-1 leading-relaxed">
                   <li>{txt.iosStep1}</li>
                   <li>{txt.iosStep2}</li>
                   <li>{txt.iosStep3}</li>
@@ -295,31 +316,31 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ language = '
               </div>
 
               {/* Option 3: PC / Mac / Notebook */}
-              <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl space-y-2">
-                <div className="flex items-center gap-2 font-bold text-slate-900">
-                  <Monitor className="w-4 h-4 text-indigo-600" />
+              <div className="p-3.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 rounded-xl space-y-2">
+                <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
+                  <Monitor className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                   <span>{txt.pcTitle}</span>
                 </div>
-                <ol className="list-decimal list-inside space-y-1 text-slate-600 pl-1 leading-relaxed">
+                <ol className="list-decimal list-inside space-y-1 text-slate-600 dark:text-slate-300 pl-1 leading-relaxed">
                   <li>{txt.pcStep1}</li>
                   <li>{txt.pcStep2}</li>
                   <li>{txt.pcStep3}</li>
                 </ol>
               </div>
 
-              <div className="p-3 bg-blue-50 border border-blue-100 rounded-xl flex items-center gap-2 text-2xs text-blue-800">
-                <Sparkles className="w-4 h-4 text-blue-600 shrink-0" />
+              <div className="p-3 bg-blue-50 dark:bg-blue-950/50 border border-blue-100 dark:border-blue-800/70 rounded-xl flex items-center gap-2 text-2xs text-blue-800 dark:text-blue-200">
+                <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                 <span>{txt.offlineNote}</span>
               </div>
 
             </div>
 
             {/* Modal Footer */}
-            <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end">
+            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end">
               <button
                 type="button"
                 onClick={() => setShowGuideModal(false)}
-                className="w-full sm:w-auto px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                className="w-full sm:w-auto px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
               >
                 {txt.closeBtn}
               </button>

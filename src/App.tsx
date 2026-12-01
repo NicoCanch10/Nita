@@ -46,7 +46,8 @@ import {
   buildCopiedMonthFromPrevious,
   recoverLocalDataSources,
   hasRealUserContent,
-  resolveStorageKeys
+  resolveStorageKeys,
+  areCategoryListsEqual
 } from './utils/storage';
 import { useTheme } from './hooks/useTheme';
 import { usePWAUpdate } from './hooks/usePWAUpdate';
@@ -61,7 +62,7 @@ import { OnboardingModal } from './components/OnboardingModal';
 import { JarIcon } from './components/JarIcon';
 import { DueDateAlertSettings, loadAlertSettings } from './utils/notifications';
 import { loadSelectedLanguage, saveSelectedLanguage, getTranslations } from './utils/languages';
-import { formatCurrency, formatSavingsPercent } from './utils/currency';
+import { formatCurrency } from './utils/currency';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AuthScreen } from './components/AuthScreen';
 import { auth } from './lib/firebase';
@@ -70,13 +71,16 @@ import {
   confirmServerInitialSyncPersistence,
   mergeAndPersistManualSync,
   applyPostInitMonthsPersistence,
-  applyRemoteGlobalCategoriesPersistence
+  applyRemoteGlobalCategoriesPersistence,
+  shouldWaitForInitialOnlineSync,
+  finalizeManualSyncStatus
 } from './utils/persistenceController';
 import { 
   saveMonthToFirestoreSerialized,
   saveGlobalCategoriesToFirestore,
   saveUserPreferencesToFirestore,
   fetchMonthsFromFirestore,
+  fetchGlobalCategoriesFromFirestore,
   subscribeToUserMonths,
   subscribeToGlobalCategories,
   subscribeToUserProfile,
@@ -151,17 +155,6 @@ function MainApp() {
 
   // Theme state: light or dark mode (scoped per identity)
   const { theme, toggleTheme } = useTheme(isGuestMode ? undefined : user?.uid, isGuestMode);
-
-  // PWA update manager
-  const { 
-    updateAvailable, 
-    isChecking: isCheckingUpdate, 
-    isUpdating,
-    lastCheckMessage, 
-    checkForUpdate, 
-    applyUpdate,
-    forceCleanReload 
-  } = usePWAUpdate();
 
   // Interactive Onboarding tutorial modal
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
@@ -299,6 +292,17 @@ function MainApp() {
     setLanguage(loadedLang);
   }, [user?.uid, isGuestMode]);
 
+  // PWA update manager (localized to active UI language)
+  const {
+    updateAvailable,
+    isChecking: isCheckingUpdate,
+    isUpdating,
+    lastCheckMessage,
+    checkForUpdate,
+    applyUpdate,
+    forceCleanReload
+  } = usePWAUpdate(language);
+
   // Track cloud synchronization status across devices
   const [isCloudSyncReady, setIsCloudSyncReady] = useState<boolean>(!user);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error' | 'offline' | 'unauthenticated'>(
@@ -310,15 +314,17 @@ function MainApp() {
   // Only block initial render when actively awaiting an online server-confirmed sync;
   // offline/degraded sessions and subscription errors must immediately allow full local access.
   const isWaitingInitialOnlineSync = Boolean(
-    user &&
-      !isCloudSyncReady &&
-      isOnline &&
-      !isOfflineSession &&
-      isFirebaseAuthActive &&
-      auth.currentUser?.uid === user.uid &&
-      syncStatus !== 'error' &&
-      syncStatus !== 'offline' &&
-      syncStatus !== 'unauthenticated'
+    shouldWaitForInitialOnlineSync({
+      hasUser: Boolean(user),
+      userUid: user?.uid,
+      authCurrentUid: auth.currentUser?.uid,
+      isCloudSyncReady,
+      isSyncingManual,
+      isOnline,
+      isOfflineSession,
+      isFirebaseAuthActive,
+      syncStatus,
+    })
   );
 
   useEffect(() => {
@@ -951,27 +957,20 @@ function MainApp() {
         console.warn(`[Sync] Advertencia: algunos meses no pudieron subirse inmediatamente`);
       }
 
-      // 2. Subir categorías globales
+      // 2. Verificar estado de categorías pendientes en cola (se procesan en el paso 3 sin pisar cambios remotos)
       let catUploadError = false;
-      const currentGlobal = loadGlobalCategories(user.uid, isGuestMode);
-      if (currentGlobal && currentGlobal.length > 0) {
-        try {
-          await saveGlobalCategoriesToFirestore(user.uid, currentGlobal);
-        } catch (catErr) {
-          console.warn('[Sync] Advertencia al subir categorías:', catErr);
-          enqueuePendingCategories(user.uid, currentGlobal);
-          catUploadError = true;
-        }
-      }
 
       // 3. Procesar cola pendiente si hubiese quedado alguna operación rezagada
       const queueRes = await processPendingSyncQueue(user.uid);
 
-      // 4. Descargar y reconciliar cambios remotos más recientes para meses no conflictivos
+      // 4. Descargar y reconciliar cambios remotos más recientes para meses no conflictivos y categorías globales
       let remotePullFailed = false;
       if (!hasErrors && !catUploadError && queueRes.remainingCount === 0) {
         try {
-          const remoteMonths = await fetchMonthsFromFirestore(user.uid);
+          const [remoteMonths, remoteCategories] = await Promise.all([
+            fetchMonthsFromFirestore(user.uid),
+            fetchGlobalCategoriesFromFirestore(user.uid),
+          ]);
           if (Object.keys(remoteMonths).length > 0) {
             const { updatedMonths, updatedConflicts } = processRemoteMonthsSnapshot(
               remoteMonths,
@@ -1007,36 +1006,78 @@ function MainApp() {
               setMonthsData(updatedMonths);
             }
           }
+
+          if (!remotePullFailed) {
+            const currentGlobal = loadGlobalCategories(user.uid, isGuestMode);
+            if (remoteCategories !== null) {
+              if (!areCategoryListsEqual(remoteCategories, currentGlobal)) {
+                const catRes = applyRemoteGlobalCategoriesPersistence({
+                  controller: persistenceControllerRef.current,
+                  userId: user.uid,
+                  remoteCats: remoteCategories,
+                  currentMonths: latestMonthsDataRef.current,
+                  month: monthRef.current,
+                  year: yearRef.current,
+                  currency: currencyRef.current,
+                });
+                if (!catRes.ok) {
+                  remotePullFailed = true;
+                } else {
+                  isRemoteSyncRef.current = true;
+                  latestMonthsDataRef.current = catRes.nextMonths;
+                  setMonthsData(catRes.nextMonths);
+                }
+              }
+            } else if (currentGlobal && currentGlobal.length > 0) {
+              try {
+                await saveGlobalCategoriesToFirestore(user.uid, currentGlobal);
+              } catch (catErr) {
+                console.warn('[Sync] Advertencia al inicializar categorías remotas:', catErr);
+                enqueuePendingCategories(user.uid, currentGlobal);
+                catUploadError = true;
+              }
+            }
+          }
         } catch (pullErr) {
           console.warn('[Sync] Advertencia al descargar actualizaciones remotas:', pullErr);
           remotePullFailed = true;
         }
       }
 
-      // 5. Determinar estado de sincronización (nunca declarar synced si falta persistencia local o quedan pendientes/conflictos)
-      const isPersistedLocally =
-        !persistenceControllerRef.current.hasLocalStorageFailure() &&
-        persistenceControllerRef.current.getLastPersistedVersion() ===
-          persistenceControllerRef.current.getMutationVersion() &&
-        persistenceControllerRef.current.getLastPersistedVersion() > 0;
+      // 5. Determinar estado de sincronización y desbloquear isCloudSyncReady si todas las operaciones en la nube tuvieron éxito
+      const syncOutcome = finalizeManualSyncStatus({
+        controller: persistenceControllerRef.current,
+        userId: user.uid,
+        currentSnapshot: {
+          month: monthRef.current,
+          year: yearRef.current,
+          currency: currencyRef.current,
+          monthsData: latestMonthsDataRef.current,
+        },
+        hasUploadErrors: hasErrors,
+        catUploadError,
+        remotePullFailed,
+        remainingQueueCount: queueRes.remainingCount,
+        isOnline,
+        isOfflineSession,
+        hasPendingSyncFn: hasPendingSync,
+        unresolvedConflictCount: Object.keys(unresolvedConflictsRef.current).length,
+        currentCloudSyncReady: isCloudSyncReadyRef.current,
+      });
 
-      setSyncStatus(
-        !hasErrors &&
-          !catUploadError &&
-          !remotePullFailed &&
-          queueRes.remainingCount === 0 &&
-          isPersistedLocally &&
-          canDeclareSyncedHelperRef.current()
-          ? 'synced'
-          : 'error'
-      );
+      if (syncOutcome.nextIsCloudSyncReady !== isCloudSyncReadyRef.current) {
+        isCloudSyncReadyRef.current = syncOutcome.nextIsCloudSyncReady;
+        setIsCloudSyncReady(syncOutcome.nextIsCloudSyncReady);
+      }
+
+      setSyncStatus(syncOutcome.nextSyncStatus);
     } catch (err) {
       console.error('Error durante sincronización manual con Google:', err);
       setSyncStatus('error');
     } finally {
       setIsSyncingManual(false);
     }
-  }, [user, isOfflineSession, isFirebaseAuthActive, isGuestMode, currentKey]);
+  }, [user, isOnline, isOfflineSession, isFirebaseAuthActive, isGuestMode, currentKey]);
 
   // Sincronización con Google Firestore y cola de reintento:
   // Si la sincronización con Google falla o la conexión se interrumpe, se guarda
@@ -1684,7 +1725,7 @@ function MainApp() {
       const updatedList = [...currentGlobal, { ...category }];
       saveGlobalCategories(updatedList, user?.uid, isGuestMode);
       if (user) {
-        if (isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
+        if (isCloudSyncReady && isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
           saveGlobalCategoriesToFirestore(user.uid, updatedList).catch(() => {
             enqueuePendingCategories(user.uid, updatedList);
             setSyncStatus(isOnline ? 'error' : 'offline');
@@ -1730,7 +1771,7 @@ function MainApp() {
       : [...currentGlobal, { ...(activeMonthData.categories.find(c => c.id === id) || { id, label: id, color, isCustom: true }), color }];
     saveGlobalCategories(updatedGlobal, user?.uid, isGuestMode);
     if (user) {
-      if (isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
+      if (isCloudSyncReady && isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
         saveGlobalCategoriesToFirestore(user.uid, updatedGlobal).catch(() => {
           enqueuePendingCategories(user.uid, updatedGlobal);
           setSyncStatus(isOnline ? 'error' : 'offline');
@@ -1775,7 +1816,7 @@ function MainApp() {
       : [...currentGlobal, { ...(activeMonthData.categories.find(c => c.id === id) || { id, label, color: '#6366f1' }), label, isCustom: true }];
     saveGlobalCategories(updatedGlobal, user?.uid, isGuestMode);
     if (user) {
-      if (isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
+      if (isCloudSyncReady && isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
         saveGlobalCategoriesToFirestore(user.uid, updatedGlobal).catch(() => {
           enqueuePendingCategories(user.uid, updatedGlobal);
           setSyncStatus(isOnline ? 'error' : 'offline');
@@ -1824,7 +1865,7 @@ function MainApp() {
     saveGlobalCategories(remaining, user?.uid, isGuestMode);
     if (user) {
       const canSyncOnline = isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid;
-      if (canSyncOnline) {
+      if (isCloudSyncReady && canSyncOnline) {
         saveGlobalCategoriesToFirestore(user.uid, remaining).catch(() => {
           enqueuePendingCategories(user.uid, remaining);
           setSyncStatus(isOnline ? 'error' : 'offline');
@@ -2437,51 +2478,6 @@ function MainApp() {
               year={year}
               month={month}
             />
-          </div>
-        )}
-
-        {activeTab !== 'all' && (
-          <div className="mb-6 bg-slate-50/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-3 sm:p-4 grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
-            <button
-              type="button"
-              onClick={() => handleSelectTab('all')}
-              title={t.summaryBarEditIncomeTitle}
-              className="text-left p-2.5 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/70 hover:border-blue-400 dark:hover:border-blue-500 transition-colors cursor-pointer"
-            >
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
-                {t.netIncome}
-              </div>
-              <div className="text-sm sm:text-base font-black text-slate-900 dark:text-white mt-0.5 tabular-nums truncate">
-                {formatCurrency(income, currency)}
-              </div>
-            </button>
-
-            <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/70">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
-                {t.savingsBarTitle}
-              </div>
-              <div className="text-sm sm:text-base font-black text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums truncate">
-                {formatSavingsPercent(savingsRate)}% · {formatCurrency(totalSavings, currency)}
-              </div>
-            </div>
-
-            <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/70">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
-                {t.fixedTotalMonthly}
-              </div>
-              <div className="text-sm sm:text-base font-black text-blue-600 dark:text-blue-400 mt-0.5 tabular-nums truncate">
-                {formatCurrency(totalFixedExpenses, currency)}
-              </div>
-            </div>
-
-            <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/70">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
-                {t.variableBalanceLabel}
-              </div>
-              <div className="text-sm sm:text-base font-black text-indigo-600 dark:text-indigo-400 mt-0.5 tabular-nums truncate">
-                {formatCurrency(monthlyRemaining, currency)}
-              </div>
-            </div>
           </div>
         )}
 

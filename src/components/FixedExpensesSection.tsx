@@ -443,7 +443,7 @@ export const FixedExpensesSection: React.FC<FixedExpensesSectionProps> = ({
                     <div className="flex items-center gap-x-2.5 gap-y-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 flex-wrap min-w-0">
                       {/* Dynamic Category Badge with custom color (never overlaps value) */}
                       <span 
-                        className="inline-flex items-center gap-1.5 font-semibold px-2 py-0.5 rounded-md border text-[11px] sm:text-xs leading-tight max-w-full min-w-0"
+                        className="inline-flex items-center justify-center gap-1.5 font-semibold px-2 py-0.5 rounded-md border text-[11px] sm:text-xs leading-tight text-center max-w-full min-w-0"
                         style={{ 
                           backgroundColor: `${cat.color}15`, 
                           color: cat.color,
@@ -454,7 +454,7 @@ export const FixedExpensesSection: React.FC<FixedExpensesSectionProps> = ({
                           className="w-2 h-2 rounded-full shrink-0"
                           style={{ backgroundColor: cat.color }}
                         />
-                        <span className="break-words text-left">{cat.label}</span>
+                        <span className="break-words text-center">{cat.label}</span>
                       </span>
 
                       {expense.dueDate ? (

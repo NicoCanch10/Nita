@@ -247,9 +247,12 @@ describe('NITA — Ajuste sin barra de desplazamiento y pruebas 1..99 (TODOS, PE
     assert.equal(itemHtml.includes('truncate'), false, 'No debe cortar el nombre con truncate');
     assert.equal(itemHtml.includes('break-words'), true, 'Debe permitir salto de línea para mostrar el nombre entero');
 
-    // 2. Categoría contenida sin superposición
+    // 2. Categoría contenida sin superposición y centrada
     assert.equal(itemHtml.includes(longCatLabel), true);
     assert.equal(itemHtml.includes('max-w-full min-w-0'), true, 'La categoría debe respetar el ancho máximo sin superponerse');
+    assert.equal(itemHtml.includes('justify-center'), true, 'La etiqueta de categoría debe centrarse');
+    assert.equal(itemHtml.includes('break-words text-center'), true, 'El texto de la categoría debe estar centrado incluso en múltiples líneas');
+    assert.equal(itemHtml.includes('break-words text-left'), false, 'No debe alinear el texto de la categoría a la izquierda');
 
     // 3. Cartel PAGADO ubicado debajo del valor en la columna centrada derecha
     const amountIdx = itemHtml.indexOf('145.990');

@@ -80,29 +80,29 @@ export function getAlertSettingsDescription(settings: DueDateAlertSettings, lang
     return language === 'es' ? 'Alertas de vencimiento desactivadas' : 'Due date alerts are disabled';
   }
   if (settings.daysInAdvance <= 0) {
-    if (language === 'ca') return 'Alertes el mateix dia del venciment';
-    if (language === 'pt') return 'Avisos no próprio dia do vencimento';
-    if (language === 'fr') return 'Alertes le jour même de l\'échéance';
-    if (language === 'it') return 'Avvisi il giorno stesso della scadenza';
-    if (language === 'de') return 'Erinnerungen am Fälligkeitstag';
-    return language === 'es' ? 'Alertas el mismo día del vencimiento' : 'Alerts on the due date';
+    if (language === 'ca') return 'El mateix dia del venciment';
+    if (language === 'pt') return 'No próprio dia do vencimento';
+    if (language === 'fr') return 'Le jour même de l\'échéance';
+    if (language === 'it') return 'Il giorno stesso della scadenza';
+    if (language === 'de') return 'Am Fälligkeitstag';
+    return language === 'es' ? 'El mismo día del vencimiento' : 'On the due date';
   }
   if (settings.daysInAdvance === 1) {
-    if (language === 'ca') return 'Alertes 1 dia abans i el mateix dia';
-    if (language === 'pt') return 'Avisos 1 dia antes e no mesmo dia';
-    if (language === 'fr') return 'Alertes 1 jour avant et le jour même';
-    if (language === 'it') return 'Avvisi 1 giorno prima e il giorno stesso';
-    if (language === 'de') return 'Erinnerungen 1 Tag vorher und am Fälligkeitstag';
-    return language === 'es' ? 'Alertas 1 día antes y el mismo día' : 'Alerts 1 day before and on due date';
+    if (language === 'ca') return '1 dia abans i el mateix dia';
+    if (language === 'pt') return '1 dia antes e no mesmo dia';
+    if (language === 'fr') return '1 jour avant et le jour même';
+    if (language === 'it') return '1 giorno prima e il giorno stesso';
+    if (language === 'de') return '1 Tag vorher und am Fälligkeitstag';
+    return language === 'es' ? '1 día antes y el mismo día' : '1 day before and on due date';
   }
-  if (language === 'ca') return `Alertes ${settings.daysInAdvance} dies abans i el mateix dia`;
-  if (language === 'pt') return `Avisos ${settings.daysInAdvance} dias antes e no mesmo dia`;
-  if (language === 'fr') return `Alertes ${settings.daysInAdvance} jours avant et le jour même`;
-  if (language === 'it') return `Avvisi ${settings.daysInAdvance} giorni prima e il giorno stesso`;
-  if (language === 'de') return `Erinnerungen ${settings.daysInAdvance} Tage vorher und am Fälligkeitstag`;
+  if (language === 'ca') return `${settings.daysInAdvance} dies abans i el mateix dia`;
+  if (language === 'pt') return `${settings.daysInAdvance} dias antes e no mesmo dia`;
+  if (language === 'fr') return `${settings.daysInAdvance} jours avant et le jour même`;
+  if (language === 'it') return `${settings.daysInAdvance} giorni prima e il giorno stesso`;
+  if (language === 'de') return `${settings.daysInAdvance} Tage vorher und am Fälligkeitstag`;
   return language === 'es'
-    ? `Alertas ${settings.daysInAdvance} días antes y el mismo día`
-    : `Alerts ${settings.daysInAdvance} days in advance and on due date`;
+    ? `${settings.daysInAdvance} días antes y el mismo día`
+    : `${settings.daysInAdvance} days before and on due date`;
 }
 
 export interface ExpenseNotification {
@@ -512,3 +512,32 @@ export function clearDismissedPreventiveAlert(
     console.error('Error clearing dismissed preventive alert', e);
   }
 }
+
+const PUSH_PROMPT_DISMISSED_KEY = 'nita_push_prompt_dismissed_v1';
+
+/**
+ * Checks whether the user has closed/dismissed the browser push notification prompt banner.
+ */
+export function isPushPromptDismissed(userId?: string | null, isGuest?: boolean): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const scopedKey = resolvePreferenceScopedKey(PUSH_PROMPT_DISMISSED_KEY, userId, isGuest);
+    return localStorage.getItem(scopedKey) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Persists dismissal of the browser push notification prompt banner for the active profile.
+ */
+export function dismissPushPrompt(userId?: string | null, isGuest?: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const scopedKey = resolvePreferenceScopedKey(PUSH_PROMPT_DISMISSED_KEY, userId, isGuest);
+    localStorage.setItem(scopedKey, 'true');
+  } catch (e) {
+    console.error('Error saving dismissed push prompt preference', e);
+  }
+}
+

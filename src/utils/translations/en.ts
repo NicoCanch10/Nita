@@ -239,7 +239,6 @@ export const EN_TRANSLATIONS: Translations = {
   guestBannerAction: 'Sign in or Create account to sync',
 
   appAutoUpdatedToast: 'NITA updated automatically to the latest version!',
-  summaryBarEditIncomeTitle: 'Edit income and savings in Full View',
   mobileNavAria: 'Mobile navigation',
 
   settingsButtonTitle: 'Application settings',
@@ -359,4 +358,11 @@ export const EN_TRANSLATIONS: Translations = {
   conflictDetectedAtLabel: 'Detected:',
   conflictResolvingBtn: 'Applying...',
   conflictResolveError: 'Could not complete conflict resolution. Check your connection or available storage and try again.',
+
+  pwaUpdateReady: 'New version ready! Tap "Update now"',
+  pwaUpdateFound: 'New version found! Tap "Update now"',
+  pwaUpToDate: 'You already have the latest version of NITA!',
+  pwaUpdateCheckedOk: 'Checked successfully. Version is up to date.',
+  pwaUpdatingProgress: 'Updating NITA...',
+  pwaClearingCache: 'Clearing cache and reloading...',
 };

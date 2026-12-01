@@ -162,7 +162,7 @@ describe('NITA Backend Etapa 2A.1.1 — Pruebas de Integración Reales (Function
 
   async function clearRateLimitDocs(): Promise<void> {
     const snap = await adminDb.collection('authRateLimits').get();
-    await Promise.all(snap.docs.map((doc) => adminDb.collection('authRateLimits').doc(doc.id).delete()));
+    await Promise.all(snap.docs.map((doc: { id: string }) => adminDb.collection('authRateLimits').doc(doc.id).delete()));
   }
 
   before(async () => {
@@ -635,7 +635,7 @@ describe('NITA Backend Etapa 2A.1.1 — Pruebas de Integración Reales (Function
     // Confirmar persistencia inmediata de blockedUntilMs > 0 en Firestore Emulator
     const afterAccountLockSnap = await adminDb.collection('authRateLimits').get();
     assert.ok(
-      afterAccountLockSnap.docs.some((d) => {
+      afterAccountLockSnap.docs.some((d: { data(): Record<string, unknown> }) => {
         const data = d.data();
         return data.scope === 'account' && Number(data.blockedUntilMs) > Date.now();
       })
@@ -653,7 +653,7 @@ describe('NITA Backend Etapa 2A.1.1 — Pruebas de Integración Reales (Function
 
     const rateLimitSnap = await adminDb.collection('authRateLimits').get();
     assert.ok(
-      rateLimitSnap.docs.some((d) => {
+      rateLimitSnap.docs.some((d: { data(): Record<string, unknown> }) => {
         const data = d.data();
         return data.scope === 'ip' && data.action === 'signin' && Number(data.blockedUntilMs) > Date.now();
       })
@@ -1291,7 +1291,7 @@ describe('NITA Backend Etapa 2A.1.1 — Pruebas de Integración Reales (Function
     assert.equal(spyTrigger.executions, 0);
 
     const after6Snap = await adminDb.collection('authRateLimits').get();
-    const lockedAcctDoc = after6Snap.docs.find((d) => d.data().scope === 'account');
+    const lockedAcctDoc = after6Snap.docs.find((d: { data(): Record<string, unknown> }) => d.data().scope === 'account');
     assert.ok(lockedAcctDoc, 'Debe existir documento de bucket por cuenta');
     assert.equal(lockedAcctDoc.data().blockedUntilMs, lockTriggerTime + policy.signin.lockDurationMs);
 

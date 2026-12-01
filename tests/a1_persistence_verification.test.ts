@@ -1349,6 +1349,7 @@ describe('NITA — Corrección Final de Persistencia de Conflictos y Categorías
 
   test('3. Categorías: escritura exitosa de una lista no vacía coincide exactamente y permite synced', () => {
     const initialBudget = loadBudgetState(userId, false);
+    const activeMonthKey = `${initialBudget.year}-${String(initialBudget.month + 1).padStart(2, '0')}`;
     const controller = new LocalPersistenceController(userId, false, true);
 
     const remoteCats: CategoryInfo[] = [
@@ -1361,8 +1362,8 @@ describe('NITA — Corrección Final de Persistencia de Conflictos y Categorías
       userId,
       remoteCats,
       currentMonths: initialBudget.monthsData,
-      month: 10,
-      year: 2026,
+      month: initialBudget.month,
+      year: initialBudget.year,
       currency: 'ARS',
     });
 
@@ -1373,7 +1374,7 @@ describe('NITA — Corrección Final de Persistencia de Conflictos y Categorías
 
     assert.equal(verifyGlobalCategoriesPersisted(remoteCats, userId, false), true);
     assert.equal(areCategoryListsEqual(loadGlobalCategories(userId, false), remoteCats), true);
-    assert.equal(areCategoryListsEqual(res.nextMonths[monthKey]?.categories, remoteCats), true);
+    assert.equal(areCategoryListsEqual(res.nextMonths[activeMonthKey]?.categories, remoteCats), true);
     assert.equal(
       controller.canDeclareSynced({
         userId,
@@ -1389,6 +1390,7 @@ describe('NITA — Corrección Final de Persistencia de Conflictos y Categorías
 
   test('4. Categorías: escritura exitosa de [] se persiste como valor válido y coincide exactamente', () => {
     const initialBudget = loadBudgetState(userId, false);
+    const activeMonthKey = `${initialBudget.year}-${String(initialBudget.month + 1).padStart(2, '0')}`;
     const controller = new LocalPersistenceController(userId, false, true);
 
     // Preexistían categorías previas
@@ -1400,8 +1402,8 @@ describe('NITA — Corrección Final de Persistencia de Conflictos y Categorías
       userId,
       remoteCats: [],
       currentMonths: initialBudget.monthsData,
-      month: 10,
-      year: 2026,
+      month: initialBudget.month,
+      year: initialBudget.year,
       currency: 'ARS',
     });
 
@@ -1413,7 +1415,7 @@ describe('NITA — Corrección Final de Persistencia de Conflictos y Categorías
     assert.equal(localStorage.getItem(categoriesKey!), '[]', 'Debe persistir [] literalmente en localStorage');
     assert.deepEqual(loadGlobalCategories(userId, false), [], 'loadGlobalCategories debe respetar [] como valor válido');
     assert.equal(verifyGlobalCategoriesPersisted([], userId, false), true);
-    assert.deepEqual(res.nextMonths[monthKey]?.categories, []);
+    assert.deepEqual(res.nextMonths[activeMonthKey]?.categories, []);
     assert.equal(
       controller.canDeclareSynced({
         userId,

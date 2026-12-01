@@ -932,4 +932,98 @@ export function applyRemoteGlobalCategoriesPersistence(
   };
 }
 
+export function shouldWaitForInitialOnlineSync(params: {
+  hasUser: boolean;
+  userUid?: string;
+  authCurrentUid?: string | null;
+  isCloudSyncReady: boolean;
+  isSyncingManual: boolean;
+  isOnline: boolean;
+  isOfflineSession: boolean;
+  isFirebaseAuthActive: boolean;
+  syncStatus: 'idle' | 'syncing' | 'synced' | 'error' | 'offline' | 'unauthenticated';
+}): boolean {
+  return Boolean(
+    params.hasUser &&
+      !params.isCloudSyncReady &&
+      !params.isSyncingManual &&
+      params.isOnline &&
+      !params.isOfflineSession &&
+      params.isFirebaseAuthActive &&
+      params.authCurrentUid === params.userUid &&
+      params.syncStatus !== 'error' &&
+      params.syncStatus !== 'offline' &&
+      params.syncStatus !== 'unauthenticated'
+  );
+}
+
+export function finalizeManualSyncStatus(params: {
+  controller: LocalPersistenceController;
+  userId: string;
+  currentSnapshot: BudgetState;
+  hasUploadErrors: boolean;
+  catUploadError: boolean;
+  remotePullFailed: boolean;
+  remainingQueueCount: number;
+  isOnline: boolean;
+  isOfflineSession: boolean;
+  hasPendingSyncFn: (userId: string) => boolean;
+  unresolvedConflictCount: number;
+  currentCloudSyncReady: boolean;
+}): {
+  nextIsCloudSyncReady: boolean;
+  nextSyncStatus: 'synced' | 'error';
+  isPersistedLocally: boolean;
+} {
+  const {
+    controller,
+    userId,
+    currentSnapshot,
+    hasUploadErrors,
+    catUploadError,
+    remotePullFailed,
+    remainingQueueCount,
+    isOnline,
+    isOfflineSession,
+    hasPendingSyncFn,
+    unresolvedConflictCount,
+    currentCloudSyncReady,
+  } = params;
+
+  const cloudOperationsOk =
+    !hasUploadErrors &&
+    !catUploadError &&
+    !remotePullFailed &&
+    remainingQueueCount === 0;
+
+  if (cloudOperationsOk && controller.getLastPersistedVersion() === 0) {
+    const targetVersion = controller.getMutationVersion();
+    const unit = controller.createVersionedSnapshot(currentSnapshot, targetVersion);
+    controller.commitSnapshot(unit, saveBudgetState);
+  }
+
+  const nextIsCloudSyncReady = cloudOperationsOk ? true : currentCloudSyncReady;
+
+  const isPersistedLocally =
+    !controller.hasLocalStorageFailure() &&
+    controller.getLastPersistedVersion() === controller.getMutationVersion() &&
+    controller.getLastPersistedVersion() > 0;
+
+  const canSync = controller.canDeclareSynced({
+    userId,
+    isCloudSyncReady: nextIsCloudSyncReady,
+    isOnline,
+    isOfflineSession,
+    hasPendingSync: hasPendingSyncFn(userId),
+    unresolvedConflictCount,
+  });
+
+  return {
+    nextIsCloudSyncReady,
+    nextSyncStatus: cloudOperationsOk && isPersistedLocally && canSync ? 'synced' : 'error',
+    isPersistedLocally,
+  };
+}
+
+
 
