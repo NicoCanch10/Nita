@@ -39,10 +39,10 @@ import { AuthProvider } from '../src/context/AuthContext';
 import { Header } from '../src/components/Header';
 import { SettingsMenu } from '../src/components/SettingsMenu';
 import { FiveJarsSection } from '../src/components/FiveJarsSection';
-import { FinancialHealthSection } from '../src/components/FinancialHealthSection';
+import { ExtraIncomesSection } from '../src/components/ExtraIncomesSection';
 import { DailyExpensesSection } from '../src/components/DailyExpensesSection';
 import { FixedExpensesSection } from '../src/components/FixedExpensesSection';
-import { CategoryInfo, FixedExpense, VariableExpense } from '../src/types/budget';
+import { CategoryInfo, ExtraIncome, FixedExpense, VariableExpense } from '../src/types/budget';
 
 const noop = () => {};
 
@@ -182,38 +182,53 @@ describe('NITA — Auditoría Severidad Media: Regresiones y Soluciones', () => 
     assert.equal(html.includes('data-testid="settings-reset-month-btn"'), false, 'No debe renderizar botón Restablecer mes eliminado');
   });
 
-  test('5. FinancialHealthSection muestra unidad mensual en ingreso extra, presupuesto diario principal en newDailyBudget y escala USD coherente', () => {
+  test('5. ExtraIncomesSection muestra totales positivos y FiveJarsSection suma los ingresos extras al frasco de la fecha', () => {
     const tEs = getTranslations('es');
-    const zeroUsd = formatCurrency(0, 'USD');
-    const expectedDailyUsd = formatCurrency(2000 / 30, 'USD');
-    const expectedMonthlyUsd = formatCurrency(2000, 'USD');
+    const year = 2026;
+    const month = 9; // Octubre (31 días, 3 extras)
+    const extraIncomes: ExtraIncome[] = [
+      { id: 'ei1', description: 'Bono freelance', amount: 25000, category: 'other', date: '2026-10-05' },
+    ];
+    const calc = calculateFiveJars(year, month, 310000, 'remaining', [], 'end', undefined, undefined, extraIncomes);
 
-    const rawHtmlUsd = renderToStaticMarkup(
-      React.createElement(FinancialHealthSection, {
-        income: 4000,
-        savingsRate: 20,
-        fixedExpenses: [{ id: 'f1', name: 'Rent', amount: 1200, category: 'housing', isPaid: true }],
-        variableExpenses: [{ id: 'v1', description: 'Market', amount: 250, category: 'food', date: '2026-10-04' }],
+    const extraHtml = renderToStaticMarkup(
+      React.createElement(ExtraIncomesSection, {
+        extraIncomes,
         categories: DEFAULT_CATEGORIES,
-        currency: 'USD',
-        daysInMonth: 30,
-        exactWeeks: 4.2857,
+        currency: 'ARS',
+        month,
+        year,
+        daysInMonth: 31,
         language: 'es',
-        collapsible: false,
+        onAddExtraIncome: noop,
+        onDeleteExtraIncome: noop,
+        onUpdateExtraIncome: noop,
+        onAddCategory: noop,
+        onUpdateCategoryColor: noop,
+        onDeleteCategory: noop,
       })
-    );
-    const normalizedTextUsd = rawHtmlUsd.replace(/<!-- -->/g, '');
+    ).replace(/<!-- -->/g, '');
 
-    // El boost mensual debe indicar /mes y NO /día
-    assert.ok(normalizedTextUsd.includes(`+${zeroUsd}/${tEs.perMonthUnit}`), 'Ingreso extra simulado debe mostrarse por mes');
-    assert.equal(normalizedTextUsd.includes(`+${zeroUsd}/${tEs.perDay}`), false, 'No debe mostrar /día en ingreso extra simulado');
+    assert.ok(extraHtml.includes('Bono freelance'));
+    assert.ok(extraHtml.includes(tEs.extraIncomesTitle));
+    assert.ok(extraHtml.includes(`+${formatCurrency(25000, 'ARS')}`));
 
-    // newDailyBudget debe mostrar primero el presupuesto diario (2000 / 30 = $66.67/día) y debajo ($2,000.00/mes)
-    assert.ok(normalizedTextUsd.includes(`${expectedDailyUsd}/${tEs.perDay}`), 'newDailyBudget debe mostrar presupuesto diario exacto');
-    assert.ok(normalizedTextUsd.includes(`(${expectedMonthlyUsd}/${tEs.perMonthUnit})`), 'newDailyBudget debe mostrar equivalente mensual aclaratorio');
+    const jarsHtml = renderToStaticMarkup(
+      React.createElement(FiveJarsSection, {
+        remainingJars: calc,
+        currency: 'ARS',
+        currentDay: 5,
+        monthlyRemaining: 310000,
+        extraDaysPosition: 'end',
+        onExtraDaysPositionChange: noop,
+        language: 'es',
+        year,
+        month,
+      })
+    ).replace(/<!-- -->/g, '');
 
-    // Para USD con ingreso 4000, el máximo del slider de ingreso extra no debe ser 500000 (ARS) ni iniciar recorte en 30000
-    assert.equal(rawHtmlUsd.includes('max="500000"'), false, 'Slider USD no debe usar rango ARS 500000');
+    assert.ok(jarsHtml.includes(`+${formatCurrency(25000, 'ARS')} (${tEs.extraIncomeShortLabel})`));
+    assert.ok(jarsHtml.includes(formatCurrency(335000, 'ARS')));
   });
 
   test('6. DailyExpensesSection y FixedExpensesSection manejan categorías eliminadas y fechas/montos corruptos sin romperse', () => {

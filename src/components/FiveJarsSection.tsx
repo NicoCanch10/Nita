@@ -202,7 +202,9 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
 
           <div className="bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-100 dark:border-indigo-900 px-3.5 py-1.5 rounded-xl text-xs font-black text-indigo-700 dark:text-indigo-300 flex items-center justify-center sm:justify-start gap-1.5 w-full sm:w-auto shrink-0">
             <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-            <span>{t.variableExpenses}: {formatCurrency(monthlyRemaining, currency)}</span>
+            <span>
+              {t.variableExpenses}: {formatCurrency(monthlyRemaining + (remainingJars.totalExtraIncome || 0), currency)}
+            </span>
           </div>
         </div>
       </div>
@@ -479,6 +481,15 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
                         <span>{t.jarAdjustNextBtn}</span>
                       </button>
                     )}
+                  </div>
+                )}
+
+                {/* Badge si este frasco recibió ingresos extras */}
+                {jar.extraIncome !== undefined && jar.extraIncome > 0 && (
+                  <div className="mt-2.5">
+                    <span className="text-3xs font-black text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/70 border border-teal-300 dark:border-teal-800 px-2 py-0.5 rounded-md inline-flex items-center gap-1 tabular-nums">
+                      <span>+{formatCurrency(jar.extraIncome, currency)} ({t.extraIncomeShortLabel})</span>
+                    </span>
                   </div>
                 )}
 

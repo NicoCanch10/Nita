@@ -64,7 +64,7 @@ interface MonthCalendarInputProps {
   language?: string;
   ariaLabel?: string;
   title?: string;
-  accentColor?: 'blue' | 'emerald';
+  accentColor?: 'blue' | 'emerald' | 'teal';
   required?: boolean;
 }
 
@@ -240,23 +240,33 @@ export const MonthCalendarInput: React.FC<MonthCalendarInputProps> = ({
   const focusBorderClass =
     accentColor === 'emerald'
       ? 'focus:border-emerald-500'
+      : accentColor === 'teal'
+      ? 'focus:border-teal-500'
       : 'focus:border-blue-500';
   const selectedDayClass =
     accentColor === 'emerald'
       ? 'bg-emerald-600 text-white font-black shadow-xs'
+      : accentColor === 'teal'
+      ? 'bg-teal-600 text-white font-black shadow-xs'
       : 'bg-blue-600 text-white font-black shadow-xs';
   const todayRingClass =
     accentColor === 'emerald'
       ? 'ring-1 ring-emerald-500 text-emerald-700 dark:text-emerald-300 font-black'
+      : accentColor === 'teal'
+      ? 'ring-1 ring-teal-500 text-teal-700 dark:text-teal-300 font-black'
       : 'ring-1 ring-blue-500 text-blue-700 dark:text-blue-300 font-black';
 
   const headerIconClass =
     accentColor === 'emerald'
       ? 'w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0'
+      : accentColor === 'teal'
+      ? 'w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0'
       : 'w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0';
   const todayBtnClass =
     accentColor === 'emerald'
       ? 'px-2 py-1 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors cursor-pointer'
+      : accentColor === 'teal'
+      ? 'px-2 py-1 rounded-lg text-teal-600 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/50 transition-colors cursor-pointer'
       : 'px-2 py-1 rounded-lg text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors cursor-pointer';
 
   const calendarContent = isOpen ? (

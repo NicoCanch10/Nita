@@ -1,16 +1,20 @@
 import { 
   BudgetState, 
   MonthData, 
+  MonthTimestamp,
   FixedExpense, 
   VariableExpense, 
+  ExtraIncome,
   CurrencyCode, 
   CategoryInfo, 
   getMonthKey 
 } from '../types/budget';
 import {
   DEFAULT_CATEGORIES,
+  DEFAULT_EXTRA_INCOME_CATEGORIES,
   normalizeDefaultCategories,
   normalizeDefaultCategoryLabel,
+  normalizeDefaultExtraIncomeCategoryLabel,
 } from './currency';
 
 // Legacy keys to be kept untouched and protected from automatic migration
@@ -20,6 +24,7 @@ export const LEGACY_CATEGORIES_STORAGE_KEY = 'nita_global_categories_v2';
 // Identity-isolated storage keys
 export const GUEST_STORAGE_KEY = 'nita_guest_app_data_v1';
 export const GUEST_CATEGORIES_STORAGE_KEY = 'nita_guest_categories_v1';
+export const GUEST_EXTRA_INCOME_CATEGORIES_KEY = 'nita_guest_extra_categories_v1';
 export const PENDING_SYNC_QUEUE_KEY = 'nita_pending_sync_queue_v1';
 
 export function getUserStorageKey(userId: string): string {
@@ -30,32 +35,39 @@ export function getUserCategoriesKey(userId: string): string {
   return `nita_user_categories_${userId}`;
 }
 
+export function getUserExtraIncomeCategoriesKey(userId: string): string {
+  return `nita_user_extra_categories_${userId}`;
+}
+
 export function resolveStorageKeys(
   userId?: string | null, 
   isGuest?: boolean
-): { dataKey: string | null; categoriesKey: string | null } {
+): { dataKey: string | null; categoriesKey: string | null; extraIncomeCategoriesKey: string | null } {
   if (userId && typeof userId === 'string' && userId.trim().length > 0) {
     return {
       dataKey: getUserStorageKey(userId),
       categoriesKey: getUserCategoriesKey(userId),
+      extraIncomeCategoriesKey: getUserExtraIncomeCategoriesKey(userId),
     };
   }
   if (isGuest) {
     return {
       dataKey: GUEST_STORAGE_KEY,
       categoriesKey: GUEST_CATEGORIES_STORAGE_KEY,
+      extraIncomeCategoriesKey: GUEST_EXTRA_INCOME_CATEGORIES_KEY,
     };
   }
   return {
     dataKey: null,
     categoriesKey: null,
+    extraIncomeCategoriesKey: null,
   };
 }
 
 export interface PendingSyncItem {
   id: string;
   userId: string;
-  type: 'month' | 'categories' | 'preferences';
+  type: 'month' | 'categories' | 'extraIncomeCategories' | 'preferences';
   opId?: string;
   monthKey?: string;
   year?: number;
@@ -159,6 +171,36 @@ export function enqueuePendingCategories(
     return finalOpId;
   } catch (e) {
     console.error('Error enqueuing pending categories:', e);
+    return null;
+  }
+}
+
+export function enqueuePendingExtraIncomeCategories(
+  userId: string,
+  categories: CategoryInfo[],
+  opId?: string
+): string | null {
+  const finalOpId = opId || generateOpId();
+  try {
+    const currentQueue = getPendingSyncQueue();
+    const id = `${userId}_extraIncomeCategories`;
+    const item: PendingSyncItem = {
+      id,
+      userId,
+      type: 'extraIncomeCategories',
+      opId: finalOpId,
+      categories,
+      timestamp: Date.now(),
+    };
+    const filtered = currentQueue.filter(q => q.id !== id);
+    filtered.push(item);
+    const persisted = savePendingSyncQueue(filtered);
+    if (!persisted) {
+      return null;
+    }
+    return finalOpId;
+  } catch (e) {
+    console.error('Error enqueuing pending extra income categories:', e);
     return null;
   }
 }
@@ -336,6 +378,66 @@ export function saveGlobalCategories(
   }
 }
 
+export function verifyExtraIncomeCategoriesPersisted(
+  expectedCategories: CategoryInfo[],
+  userId?: string | null,
+  isGuest?: boolean
+): boolean {
+  try {
+    if (!Array.isArray(expectedCategories)) return false;
+    const { extraIncomeCategoriesKey } = resolveStorageKeys(userId, isGuest);
+    if (!extraIncomeCategoriesKey) return false;
+    const raw = localStorage.getItem(extraIncomeCategoriesKey);
+    if (raw === null) return false;
+    const parsed = JSON.parse(raw);
+    return areCategoryListsEqual(parsed, expectedCategories);
+  } catch {
+    return false;
+  }
+}
+
+export function loadExtraIncomeCategories(
+  userId?: string | null,
+  isGuest?: boolean
+): CategoryInfo[] {
+  try {
+    const { extraIncomeCategoriesKey } = resolveStorageKeys(userId, isGuest);
+    if (extraIncomeCategoriesKey) {
+      const raw = localStorage.getItem(extraIncomeCategoriesKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map(normalizeDefaultExtraIncomeCategoryLabel);
+        }
+      }
+    }
+  } catch (error) {
+    console.error('Error loading extra income categories from localStorage', error);
+  }
+  return DEFAULT_EXTRA_INCOME_CATEGORIES.map(c => ({ ...c }));
+}
+
+export function saveExtraIncomeCategories(
+  categories: CategoryInfo[],
+  userId?: string | null,
+  isGuest?: boolean
+): boolean {
+  try {
+    const { extraIncomeCategoriesKey } = resolveStorageKeys(userId, isGuest);
+    if (!extraIncomeCategoriesKey) return false;
+    if (!Array.isArray(categories)) return false;
+    const serialized = JSON.stringify(categories);
+    localStorage.setItem(extraIncomeCategoriesKey, serialized);
+    const verifiedRaw = localStorage.getItem(extraIncomeCategoriesKey);
+    if (verifiedRaw === null) return false;
+    const parsed = JSON.parse(verifiedRaw);
+    return areCategoryListsEqual(parsed, categories);
+  } catch (error) {
+    console.error('Error saving extra income categories to localStorage', error);
+    return false;
+  }
+}
+
 /**
  * Creates empty month data starting completely from 0 for new months or identities
  */
@@ -351,6 +453,7 @@ export function createFreshMonthData(baseCategories?: CategoryInfo[]): MonthData
     categories: cats,
     fixedExpenses: [],
     variableExpenses: [],
+    extraIncomes: [],
   };
 }
 
@@ -496,8 +599,10 @@ export type LegacyRecoveryConflictType =
   | 'extra_days_mismatch'
   | 'fixed_expense_conflict'
   | 'variable_expense_conflict'
+  | 'extra_income_conflict'
   | 'semantic_duplicate_fixed_expense'
   | 'semantic_duplicate_variable_expense'
+  | 'semantic_duplicate_extra_income'
   | 'jar_adjustments_conflict'
   | 'jar_adjustment_log_conflict'
   | 'month_category_conflict'
@@ -838,6 +943,59 @@ function detectMonthMergeConflicts(
           legacyValue: lv,
           targetValue: semanticMatch,
           message: `Posible duplicado semántico de gasto variable en ${monthKey} (${lvDate}): '${lv.description}' (${lvAmount}) ya existe en destino con otro ID ('${semanticMatch.id}').`,
+        });
+      }
+    }
+  }
+
+  const targetExtraMap = new Map<string, ExtraIncome>();
+  for (const ei of targetMonth.extraIncomes || []) {
+    if (ei && ei.id) targetExtraMap.set(ei.id, ei);
+  }
+  for (const lei of legacyMonth.extraIncomes || []) {
+    if (!lei || !lei.id) continue;
+    const tei = targetExtraMap.get(lei.id);
+    if (tei) {
+      const sameExtra =
+        (tei.description || '').trim() === (lei.description || '').trim() &&
+        Number(tei.amount) === Number(lei.amount) &&
+        (tei.date || '') === (lei.date || '') &&
+        (tei.category || '') === (lei.category || '');
+      if (!sameExtra) {
+        conflicts.push({
+          type: 'extra_income_conflict',
+          monthKey,
+          itemId: lei.id,
+          legacyValue: lei,
+          targetValue: tei,
+          message: `Conflicto en ingreso extra '${lei.id}' del mes ${monthKey}.`,
+        });
+      }
+      continue;
+    }
+
+    const leiNormDesc = normalizeSemanticText(lei.description);
+    const leiAmount = Number(lei.amount);
+    const leiDate = (lei.date || '').trim();
+    const leiCat = (lei.category || '').trim();
+    if (leiNormDesc && leiAmount > 0) {
+      const semanticMatch = (targetMonth.extraIncomes || []).find(
+        (cand) =>
+          cand &&
+          cand.id !== lei.id &&
+          (cand.date || '').trim() === leiDate &&
+          normalizeSemanticText(cand.description) === leiNormDesc &&
+          Number(cand.amount) === leiAmount &&
+          (cand.category || '').trim() === leiCat
+      );
+      if (semanticMatch) {
+        conflicts.push({
+          type: 'semantic_duplicate_extra_income',
+          monthKey,
+          itemId: lei.id,
+          legacyValue: lei,
+          targetValue: semanticMatch,
+          message: `Posible duplicado semántico de ingreso extra en ${monthKey} (${leiDate}): '${lei.description}' (${leiAmount}) ya existe en destino con otro ID ('${semanticMatch.id}').`,
         });
       }
     }
@@ -1396,6 +1554,11 @@ export function hasRealUserContent(data?: MonthData | null): boolean {
       return true;
     }
   }
+  if (data.extraIncomes && data.extraIncomes.length > 0) {
+    if (data.extraIncomes.some(ei => Number(ei.amount) > 0 || (ei.description && ei.description.trim().length > 0))) {
+      return true;
+    }
+  }
   if (data.fixedExpenses && data.fixedExpenses.length > 0) {
     if (data.fixedExpenses.some(f => Number(f.amount) > 0 || f.isPaid || (f.notes && f.notes.trim().length > 0))) {
       return true;
@@ -1474,6 +1637,28 @@ export function mergeMonthData(target?: MonthData | null, source?: MonthData | n
     }
   });
 
+  // Extra incomes: union by ID preserving all unique entries
+  const extraIncMap = new Map<string, ExtraIncome>();
+  (source.extraIncomes || []).forEach(ei => {
+    if (ei && ei.id) extraIncMap.set(ei.id, { ...ei });
+  });
+  (target.extraIncomes || []).forEach(ei => {
+    if (ei && ei.id) {
+      const existing = extraIncMap.get(ei.id);
+      if (!existing) {
+        extraIncMap.set(ei.id, { ...ei });
+      } else {
+        extraIncMap.set(ei.id, {
+          ...existing,
+          ...ei,
+          description: ei.description?.trim() ? ei.description : existing.description,
+          amount: Number(ei.amount) > 0 ? Number(ei.amount) : existing.amount,
+          category: ei.category || existing.category,
+        });
+      }
+    }
+  });
+
   // Categories: union by ID
   const catMap = new Map<string, CategoryInfo>();
   (source.categories || []).forEach(c => {
@@ -1489,6 +1674,26 @@ export function mergeMonthData(target?: MonthData | null, source?: MonthData | n
   };
 
   const lastJarAdjustmentLog = target.lastJarAdjustmentLog ?? source.lastJarAdjustmentLog;
+  const pickCreatedAt = (val: unknown): MonthTimestamp | undefined => {
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      return trimmed.length >= 10 && trimmed.length <= 50 ? trimmed : undefined;
+    }
+    if (
+      val &&
+      typeof val === 'object' &&
+      !Array.isArray(val) &&
+      typeof (val as { seconds?: unknown }).seconds === 'number' &&
+      Number.isFinite((val as { seconds: number }).seconds) &&
+      typeof (val as { nanoseconds?: unknown }).nanoseconds === 'number' &&
+      Number.isFinite((val as { nanoseconds: number }).nanoseconds)
+    ) {
+      return val as MonthTimestamp;
+    }
+    return undefined;
+  };
+
+  const createdAtCandidate = pickCreatedAt(target.createdAt) ?? pickCreatedAt(source.createdAt);
 
   return {
     income,
@@ -1497,8 +1702,10 @@ export function mergeMonthData(target?: MonthData | null, source?: MonthData | n
     categories: Array.from(catMap.values()),
     fixedExpenses: Array.from(fixedMap.values()),
     variableExpenses: Array.from(varMap.values()),
+    extraIncomes: Array.from(extraIncMap.values()),
     jarAdjustments: Object.keys(jarAdjustments).length > 0 ? jarAdjustments : undefined,
     lastJarAdjustmentLog: lastJarAdjustmentLog ?? undefined,
+    ...(createdAtCandidate ? { createdAt: createdAtCandidate } : {}),
   };
 }
 
@@ -1562,7 +1769,8 @@ export function recoverLocalDataSources(userId?: string | null): Record<string, 
       if (mData && typeof mData === 'object') {
         const hasContent = (Number(mData.income) > 0) ||
           (Array.isArray(mData.fixedExpenses) && mData.fixedExpenses.length > 0) ||
-          (Array.isArray(mData.variableExpenses) && mData.variableExpenses.length > 0);
+          (Array.isArray(mData.variableExpenses) && mData.variableExpenses.length > 0) ||
+          (Array.isArray(mData.extraIncomes) && mData.extraIncomes.length > 0);
         if (hasContent) {
           recovered[mKey] = recovered[mKey] ? mergeMonthData(recovered[mKey], mData) : mData;
         }

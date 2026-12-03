@@ -20,7 +20,7 @@ export interface Translations {
   tabJars: string;
   tabFixed: string;
   tabDaily: string;
-  tabHealth: string;
+  tabExtraIncomes: string;
   
   // Metric Cards
   netIncome: string;
@@ -123,34 +123,19 @@ export interface Translations {
   validationDesc: string;
   validationAmount: string;
   
-  // Financial Health Section
-  healthTitle: string;
-  optionalTag: string;
-  rule503020Summary: string;
-  needsFixed: string;
-  wantsVariable: string;
-  savingsTarget: string;
-  simulatorTitle: string;
-  simulatorSubtitle: string;
-  simulateFixedCut: string;
-  simulateIncomeBoost: string;
-  newDailyBudget: string;
-  dailyGain: string;
-  categoryBreakdownTitle: string;
-  structuralCostExcellent: string;
-  structuralCostHigh: string;
-  flowForJars: string;
-  moneyComposition: string;
-  moderateCut: string;
-  simResultTitle: string;
-  simProjectedIncome: string;
-  simProjectedDistribution: string;
-  simPillarSavings: string;
-  simPillarFixed: string;
-  simPillarVariable: string;
-  simRealtimeNote: string;
-  simExtraGainNote: string;
-  simExtraIncomeImpactNote: string;
+  // Extra Incomes Section
+  extraIncomesTitle: string;
+  totalExtraIncome: string;
+  extraIncomeDescPlaceholder: string;
+  searchExtraIncomesPlaceholder: string;
+  noExtraIncomes: string;
+  noMatchingExtraIncomes: string;
+  addExtraIncomeModalTitle: string;
+  editExtraIncomeModalTitle: string;
+  submitExtraIncomeBtn: string;
+  editExtraIncomeTooltip: string;
+  deleteExtraIncomeTooltip: string;
+  extraIncomeShortLabel: string;
   
   // Due Alert Banner & Notifications
   alertDueTodayTitle: string;
@@ -359,14 +344,6 @@ export interface Translations {
   jarActiveRedistributionsNotice: string;
   jarActiveRedistributionsNextMonth: string;
 
-  // Financial Health Extras
-  healthExpand: string;
-  healthCollapse: string;
-  perMonthUnit: string;
-  budgetDeficitTitle: string;
-  budgetDeficitDesc: string;
-  budgetDeficitShort: string;
-
   // Sync Conflict Resolution
   conflictBannerTitle: string;
   conflictBannerDesc: string;
@@ -381,6 +358,7 @@ export interface Translations {
   conflictSavingsLabel: string;
   conflictFixedLabel: string;
   conflictVariableLabel: string;
+  conflictExtraIncomesLabel: string;
   conflictItemsCount: string;
   conflictDetectedAtLabel: string;
   conflictResolvingBtn: string;

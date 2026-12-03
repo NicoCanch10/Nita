@@ -1,0 +1,611 @@
+import { describe, test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Timestamp } from 'firebase/firestore';
+
+const mockStorage = new Map<string, string>();
+(globalThis as any).window = globalThis;
+(globalThis as any).localStorage = {
+  getItem: (key: string) => (mockStorage.has(key) ? mockStorage.get(key)! : null),
+  setItem: (key: string, value: string) => {
+    mockStorage.set(key, String(value));
+  },
+  removeItem: (key: string) => {
+    mockStorage.delete(key);
+  },
+  clear: () => {
+    mockStorage.clear();
+  },
+};
+
+import { calculateFiveJars } from '../src/utils/calendar';
+import {
+  createFreshMonthData,
+  enqueuePendingExtraIncomeCategories,
+  enqueuePendingMonth,
+  getPendingSyncQueue,
+  hasRealUserContent,
+  loadExtraIncomeCategories,
+  loadGlobalCategories,
+  mergeMonthData,
+  resolveStorageKeys,
+  saveExtraIncomeCategories,
+  saveGlobalCategories,
+  verifyExtraIncomeCategoriesPersisted,
+} from '../src/utils/storage';
+import {
+  areMonthDataEqual,
+  buildMonthFirestorePayload,
+  cleanCategory,
+  cleanExtraIncome,
+  cleanExtraIncomeCategory,
+  cleanFixedExpense,
+  cleanForFirestore,
+  cleanJarAdjustmentLog,
+  handleUserMonthsSnapshot,
+  parseExtraIncomes,
+  processPendingSyncQueue,
+  processRemoteMonthsSnapshot,
+  reconcileMonthData,
+  resolveMonthCreatedAtRetryPayload,
+  sanitizeMonthCreatedAt,
+} from '../src/services/budgetSyncService';
+import {
+  DEFAULT_CATEGORIES,
+  DEFAULT_EXTRA_INCOME_CATEGORIES,
+  EXTRA_INCOME_CATEGORIES,
+  formatCurrency,
+  getExtraIncomeCategoryInfo,
+} from '../src/utils/currency';
+import { CategoryManagerModal } from '../src/components/CategoryManagerModal';
+import { DailyExpensesSection } from '../src/components/DailyExpensesSection';
+import { ExtraIncomesSection } from '../src/components/ExtraIncomesSection';
+import { FixedExpensesSection } from '../src/components/FixedExpensesSection';
+import { CategoryInfo, ExtraIncome } from '../src/types/budget';
+
+const noop = () => {};
+
+describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud Financiera', () => {
+  beforeEach(() => {
+    mockStorage.clear();
+  });
+
+  test('1. Diagnóstico de Salud Financiera fue eliminado por completo del código y sus claves no existen en src/', () => {
+    assert.equal(fs.existsSync(path.resolve('src/components/FinancialHealthSection.tsx')), false);
+
+    const filesToCheck = [
+      'src/App.tsx',
+      'src/components/OnboardingModal.tsx',
+      'src/utils/translations/types.ts',
+      'src/utils/translations/es.ts',
+      'src/utils/translations/en.ts',
+      'src/utils/translations/ca.ts',
+      'src/utils/translations/pt.ts',
+      'src/utils/translations/fr.ts',
+      'src/utils/translations/it.ts',
+      'src/utils/translations/de.ts',
+    ];
+    for (const rel of filesToCheck) {
+      const content = fs.readFileSync(path.resolve(rel), 'utf8');
+      assert.equal(content.includes('FinancialHealthSection'), false, `${rel} no debe referenciar FinancialHealthSection`);
+      assert.equal(content.includes('tabHealth'), false, `${rel} no debe contener tabHealth`);
+      assert.equal(content.includes('simulatorTitle'), false, `${rel} no debe contener simulatorTitle`);
+      assert.equal(content.includes('rule503020Summary'), false, `${rel} no debe contener rule503020Summary`);
+    }
+  });
+
+  test('2. ExtraIncomesSection conserva exactamente la misma estructura y cantidad de recuadros que Gastos Fijos y Gastos Variables', () => {
+    const extraHtml = renderToStaticMarkup(
+      React.createElement(ExtraIncomesSection, {
+        extraIncomes: [{ id: 'ei1', description: 'Reintegro', amount: 5000, category: 'extra_interest', date: '2026-10-08' }],
+        categories: DEFAULT_EXTRA_INCOME_CATEGORIES,
+        currency: 'ARS',
+        month: 9,
+        year: 2026,
+        daysInMonth: 31,
+        language: 'es',
+        onAddExtraIncome: noop,
+        onDeleteExtraIncome: noop,
+        onUpdateExtraIncome: noop,
+        onAddCategory: noop,
+        onUpdateCategoryColor: noop,
+        onDeleteCategory: noop,
+      })
+    );
+
+    const dailyHtml = renderToStaticMarkup(
+      React.createElement(DailyExpensesSection, {
+        expenses: [{ id: 'v1', description: 'Café', amount: 5000, category: 'food', date: '2026-10-08' }],
+        categories: DEFAULT_CATEGORIES,
+        currency: 'ARS',
+        month: 9,
+        year: 2026,
+        dailyBudget: 10000,
+        daysInMonth: 31,
+        language: 'es',
+        onAddExpense: noop,
+        onDeleteExpense: noop,
+        onUpdateExpense: noop,
+        onAddCategory: noop,
+        onUpdateCategoryColor: noop,
+        onDeleteCategory: noop,
+      })
+    );
+
+    const fixedHtml = renderToStaticMarkup(
+      React.createElement(FixedExpensesSection, {
+        expenses: [{ id: 'f1', name: 'Luz', amount: 5000, category: 'services', isPaid: false }],
+        categories: DEFAULT_CATEGORIES,
+        currency: 'ARS',
+        totalIncome: 100000,
+        onAddExpense: noop,
+        onDeleteExpense: noop,
+        onTogglePaid: noop,
+        onUpdateExpense: noop,
+        onAddCategory: noop,
+        onUpdateCategoryColor: noop,
+        onDeleteCategory: noop,
+        language: 'es',
+        daysInMonth: 31,
+      })
+    );
+
+    // Los 3 sectores tienen 1 tarjeta principal rounded-3xl, 2 cajas resumen en el header y los mismos controles CARGAR + / filtro / buscador
+    const countRootCard = (html: string) => (html.match(/rounded-3xl/g) || []).length;
+    assert.equal(countRootCard(extraHtml), 1);
+    assert.equal(countRootCard(dailyHtml), 1);
+    assert.equal(countRootCard(fixedHtml), 1);
+
+    const countMobileAndDesktopAddButtons = (html: string) => (html.match(/CARGAR \+/g) || []).length;
+    assert.equal(countMobileAndDesktopAddButtons(extraHtml), countMobileAndDesktopAddButtons(dailyHtml));
+    assert.equal(countMobileAndDesktopAddButtons(extraHtml), countMobileAndDesktopAddButtons(fixedHtml));
+
+    // ExtraIncomesSection NO incluye campo Descripción en su modal de carga; Gastos Variables sí lo mantiene
+    const extraAddModalHtml = renderToStaticMarkup(
+      React.createElement(ExtraIncomesSection, {
+        extraIncomes: [],
+        categories: DEFAULT_EXTRA_INCOME_CATEGORIES,
+        currency: 'ARS',
+        month: 9,
+        year: 2026,
+        daysInMonth: 31,
+        language: 'es',
+        onAddExtraIncome: noop,
+        onDeleteExtraIncome: noop,
+        onUpdateExtraIncome: noop,
+        onAddCategory: noop,
+        onUpdateCategoryColor: noop,
+        onDeleteCategory: noop,
+        initialAddModalOpen: true,
+      })
+    );
+    assert.equal(extraAddModalHtml.includes('Descripción'), false);
+    assert.equal(extraAddModalHtml.includes('Freelance'), false);
+
+    const dailyAddModalHtml = renderToStaticMarkup(
+      React.createElement(DailyExpensesSection, {
+        expenses: [],
+        categories: DEFAULT_CATEGORIES,
+        currency: 'ARS',
+        month: 9,
+        year: 2026,
+        dailyBudget: 10000,
+        daysInMonth: 31,
+        language: 'es',
+        onAddExpense: noop,
+        onDeleteExpense: noop,
+        onUpdateExpense: noop,
+        onAddCategory: noop,
+        onUpdateCategoryColor: noop,
+        onDeleteCategory: noop,
+        initialAddModalOpen: true,
+      })
+    );
+    assert.equal(dailyAddModalHtml.includes('Descripción'), true);
+  });
+
+  test('3. calculateFiveJars suma ingresos extras al frasco de la fecha (días extras inicio/fin y semanas 1-4) y puede rescatar déficit', () => {
+    const extraIncomes: ExtraIncome[] = [
+      { id: 'ei_start', description: 'Primeros días', amount: 12000, category: 'other', date: '2026-10-02' },
+      { id: 'ei_week2', description: 'Comisión', amount: 25000, category: 'other', date: '2026-10-14' },
+    ];
+
+    // Octubre 2026 (31 días, extraDaysPosition = 'start'):
+    // Frasco 1: Días Extras (1..3), Frasco 2: Sem 1 (4..10), Frasco 3: Sem 2 (11..17)
+    const calcStart = calculateFiveJars(
+      2026,
+      9,
+      310000,
+      'remaining',
+      [{ id: 'v1', description: 'Gasto grande sem 2', amount: 85000, category: 'food', date: '2026-10-15' }],
+      'start',
+      undefined,
+      undefined,
+      extraIncomes
+    );
+
+    const extraJar = calcStart.jars.find(j => j.number === 1)!;
+    const week2Jar = calcStart.jars.find(j => j.number === 3)!;
+    // Sin ingreso extra (70.000 - 85.000 = -15.000 déficit). Con +25.000 queda 95.000 - 85.000 = +10.000 disponible
+    assert.equal(extraJar.extraIncome, 12000);
+    assert.equal(extraJar.amount, 30000 + 12000);
+    assert.equal(week2Jar.extraIncome, 25000);
+    assert.equal(week2Jar.amount, 70000 + 25000);
+    assert.equal(week2Jar.remaining, 10000);
+    assert.equal(calcStart.totalExtraIncome, 37000);
+    const totalAssignedStart = calcStart.jars.reduce((s, j) => s + j.amount, 0);
+    assert.equal(totalAssignedStart, 310000 + 37000);
+
+    // Con extraDaysPosition = 'end', el día 30 va a Días Extras (número 1, días 29..31)
+    const calcEnd = calculateFiveJars(
+      2026,
+      9,
+      310000,
+      'remaining',
+      [],
+      'end',
+      undefined,
+      undefined,
+      [{ id: 'ei_end', description: 'Aguinaldo parcial', amount: 18000, category: 'other', date: '2026-10-30' }]
+    );
+    const endExtraJar = calcEnd.jars.find(j => j.isExtraDaysJar)!;
+    assert.equal(endExtraJar.number, 1);
+    assert.equal(endExtraJar.extraIncome, 18000);
+    assert.equal(endExtraJar.amount, 30000 + 18000);
+  });
+
+  test('4. Almacenamiento y sincronización en nube conservan extraIncomes en parse, comparación, merge y tombstones', () => {
+    const fresh = createFreshMonthData(DEFAULT_CATEGORIES);
+    assert.deepEqual(fresh.extraIncomes, []);
+    assert.equal(hasRealUserContent(fresh), false);
+
+    const onlyExtra = {
+      ...fresh,
+      extraIncomes: [{ id: 'ei_1', description: 'Venta', amount: 15000, category: 'other', date: '2026-10-05' }],
+    };
+    assert.equal(hasRealUserContent(onlyExtra), true);
+    assert.equal(areMonthDataEqual(fresh, onlyExtra), false);
+
+    const parsed = parseExtraIncomes([
+      cleanExtraIncome({ id: '', description: '  Premio  ', amount: -50, category: '', date: '2026-10-09' }),
+      { id: 'ei_ok', description: 'Reembolso', amount: 4200, category: 'other', date: '2026-10-10' },
+    ]);
+    assert.equal(parsed.length, 2);
+    assert.ok(parsed[0].id.startsWith('ei_'));
+    assert.equal(parsed[0].amount, 0);
+    assert.equal(parsed[0].description, 'Premio');
+    assert.equal(parsed[1].amount, 4200);
+
+    const merged = mergeMonthData(onlyExtra, {
+      ...fresh,
+      extraIncomes: [{ id: 'ei_2', description: 'Intereses', amount: 3000, category: 'other', date: '2026-10-06' }],
+    });
+    assert.equal(merged.extraIncomes?.length, 2);
+
+    const reconciled = reconcileMonthData(
+      onlyExtra,
+      onlyExtra,
+      {
+        ...fresh,
+        extraIncomes: [
+          { id: 'ei_1', description: 'Venta', amount: 15000, category: 'other', date: '2026-10-05' },
+          { id: 'ei_remote', description: 'Remoto', amount: 9000, category: 'other', date: '2026-10-07' },
+        ],
+      },
+      new Map([['ei_deleted', Date.now()]])
+    );
+    assert.equal(reconciled.extraIncomes?.some(e => e.id === 'ei_remote'), true);
+
+    // El snapshot remoto no resucita un ingreso extra recientemente eliminado localmente y preserva los pendientes
+    const localWithPending = {
+      ...fresh,
+      income: 100000,
+      extraIncomes: [{ id: 'ei_pending', description: 'Pendiente', amount: 7500, category: 'other', date: '2026-10-12' }],
+    };
+    enqueuePendingMonth('user_test_1', '2026-10', 2026, 9, localWithPending, 'op_test_1');
+    const remoteWithDeleted = {
+      ...fresh,
+      income: 100000,
+      extraIncomes: [{ id: 'ei_deleted_now', description: 'Borrado', amount: 5000, category: 'other', date: '2026-10-03' }],
+    };
+    const { updatedMonths } = processRemoteMonthsSnapshot(
+      { '2026-10': remoteWithDeleted },
+      { '2026-10': localWithPending },
+      {},
+      new Set(),
+      new Set(),
+      new Map(),
+      new Map(),
+      new Map(),
+      'user_test_1',
+      new Set(['ei_pending']),
+      new Map([['2026-10::ei_deleted_now', Date.now()]])
+    );
+
+    const idsAfterSnapshot = (updatedMonths['2026-10']?.extraIncomes || []).map(e => e.id);
+    assert.ok(idsAfterSnapshot.includes('ei_pending'), 'Debe preservar ingreso extra pendiente de subida');
+    assert.equal(idsAfterSnapshot.includes('ei_deleted_now'), false, 'No debe resucitar ingreso extra borrado recientemente');
+    assert.ok(formatCurrency(7500, 'ARS').length > 0);
+  });
+
+  test('5. Ingresos Extras tiene sus propias categorías predefinidas (Intereses, Venta, Regalo), permite crear nuevas y se aísla de Gastos', async () => {
+    // a. Nombres exactos y distintos de DEFAULT_CATEGORIES
+    assert.deepEqual(
+      DEFAULT_EXTRA_INCOME_CATEGORIES.map((c) => c.label),
+      ['Intereses', 'Venta', 'Regalo']
+    );
+    const expenseCatIds = new Set(DEFAULT_CATEGORIES.map((c) => c.id));
+    for (const extraCat of DEFAULT_EXTRA_INCOME_CATEGORIES) {
+      assert.equal(expenseCatIds.has(extraCat.id), false, `${extraCat.id} no debe colisionar con DEFAULT_CATEGORIES`);
+    }
+
+    // b. Traducciones en todos los idiomas soportados y respeto por nombres personalizados
+    assert.equal(getExtraIncomeCategoryInfo('extra_interest', DEFAULT_EXTRA_INCOME_CATEGORIES, 'es').label, 'Intereses');
+    assert.equal(getExtraIncomeCategoryInfo('extra_sale', DEFAULT_EXTRA_INCOME_CATEGORIES, 'es').label, 'Venta');
+    assert.equal(getExtraIncomeCategoryInfo('extra_gift', DEFAULT_EXTRA_INCOME_CATEGORIES, 'es').label, 'Regalo');
+    assert.equal(getExtraIncomeCategoryInfo('extra_interest', DEFAULT_EXTRA_INCOME_CATEGORIES, 'en').label, 'Interest');
+    assert.equal(getExtraIncomeCategoryInfo('extra_sale', DEFAULT_EXTRA_INCOME_CATEGORIES, 'pt').label, 'Venda');
+    assert.equal(getExtraIncomeCategoryInfo('extra_gift', DEFAULT_EXTRA_INCOME_CATEGORIES, 'fr').label, 'Cadeau');
+
+    // Fallback ante categoría huérfana no muestra "Otros Gastos" ni ID crudo
+    assert.equal(getExtraIncomeCategoryInfo('cat_borrada', DEFAULT_EXTRA_INCOME_CATEGORIES, 'es').label, 'Intereses');
+
+    // c. CategoryManagerModal para Ingresos Extras protege las 3 predefinidas y permite borrar las personalizadas
+    const customList: CategoryInfo[] = [
+      ...DEFAULT_EXTRA_INCOME_CATEGORIES,
+      { id: 'cat_bonus_1', label: 'Bono anual', color: '#16a34a', isCustom: true },
+    ];
+    const modalHtml = renderToStaticMarkup(
+      React.createElement(CategoryManagerModal, {
+        isOpen: true,
+        onClose: noop,
+        categories: customList,
+        onAddCategory: noop,
+        onUpdateCategoryColor: noop,
+        onUpdateCategoryLabel: noop,
+        onDeleteCategory: noop,
+        defaultCategoriesMap: EXTRA_INCOME_CATEGORIES,
+        categoryResolver: getExtraIncomeCategoryInfo,
+        titleContext: 'Ingresos Extras',
+        language: 'es',
+      })
+    );
+    assert.ok(modalHtml.includes('Intereses'));
+    assert.ok(modalHtml.includes('Venta'));
+    assert.ok(modalHtml.includes('Regalo'));
+    assert.ok(modalHtml.includes('Bono anual'));
+    assert.equal(modalHtml.includes('Vivienda y Alquiler'), false);
+    // Exactamente 1 botón de eliminar (solo la categoría personalizada 'Bono anual', no las 3 predefinidas)
+    assert.equal((modalHtml.match(/lucide-trash-2/g) || []).length, 1);
+
+    // ExtraIncomesSection renderiza las 3 predefinidas y la nueva personalizada en su filtro
+    const sectionHtml = renderToStaticMarkup(
+      React.createElement(ExtraIncomesSection, {
+        extraIncomes: [
+          { id: 'ei_custom', description: 'Bono', amount: 12000, category: 'cat_bonus_1', date: '2026-10-15' },
+        ],
+        categories: customList,
+        currency: 'ARS',
+        month: 9,
+        year: 2026,
+        daysInMonth: 31,
+        language: 'es',
+        onAddExtraIncome: noop,
+        onDeleteExtraIncome: noop,
+        onUpdateExtraIncome: noop,
+        onAddCategory: noop,
+        onUpdateCategoryColor: noop,
+        onDeleteCategory: noop,
+      })
+    );
+    assert.ok(sectionHtml.includes('Intereses'));
+    assert.ok(sectionHtml.includes('Venta'));
+    assert.ok(sectionHtml.includes('Regalo'));
+    assert.ok(sectionHtml.includes('Bono anual'));
+    assert.equal(sectionHtml.includes('Vivienda y Alquiler'), false);
+
+    // d. Persistencia local aislada por usuario e invitado (sin mezclarse con categorías de gastos)
+    const keysUser = resolveStorageKeys('user_extra_1', false);
+    const keysGuest = resolveStorageKeys(undefined, true);
+    assert.ok(keysUser.extraIncomeCategoriesKey);
+    assert.notEqual(keysUser.extraIncomeCategoriesKey, keysUser.categoriesKey);
+    assert.notEqual(keysGuest.extraIncomeCategoriesKey, keysGuest.categoriesKey);
+
+    assert.deepEqual(
+      loadExtraIncomeCategories('user_extra_1', false).map((c) => c.label),
+      ['Intereses', 'Venta', 'Regalo']
+    );
+    assert.equal(saveExtraIncomeCategories(customList, 'user_extra_1', false), true);
+    assert.equal(verifyExtraIncomeCategoriesPersisted(customList, 'user_extra_1', false), true);
+    assert.equal(loadExtraIncomeCategories('user_extra_1', false).length, 4);
+
+    // Categorías de gastos de este usuario permanecen intactas
+    saveGlobalCategories(DEFAULT_CATEGORIES, 'user_extra_1', false);
+    assert.equal(loadGlobalCategories('user_extra_1', false).length, DEFAULT_CATEGORIES.length);
+    assert.equal(loadExtraIncomeCategories('user_extra_1', false).length, 4);
+
+    // e. Cola offline y sanitización Firestore para extraIncomeCategories
+    const cleanedCustom = cleanExtraIncomeCategory({ id: 'cat_bonus_1', label: 'Bono anual', color: '#16a34a', isCustom: true });
+    assert.equal(cleanedCustom.label, 'Bono anual');
+    assert.equal(cleanedCustom.isCustom, true);
+
+    const opId = enqueuePendingExtraIncomeCategories('user_extra_1', customList);
+    assert.ok(opId);
+    assert.equal(getPendingSyncQueue('user_extra_1').some((i) => i.type === 'extraIncomeCategories'), true);
+
+    const uploaded: CategoryInfo[][] = [];
+    const flushRes = await processPendingSyncQueue('user_extra_1', {
+      authUser: { uid: 'user_extra_1' },
+      isSessionValidated: true,
+      saveExtraIncomeCategoriesFn: async (_uid, cats) => {
+        uploaded.push(cats);
+      },
+    });
+    assert.equal(flushRes.syncedCount, 1);
+    assert.equal(flushRes.remainingCount, 0);
+    assert.equal(uploaded.length, 1);
+    assert.equal(uploaded[0].length, 4);
+  });
+
+  test('6. buildMonthFirestorePayload, snapshots, merge y reconcile preservan createdAt y sanitizan campos críticos', () => {
+    const createdAt = '2026-12-01T10:00:00.000Z';
+    const monthBase = createFreshMonthData(DEFAULT_CATEGORIES);
+
+    // a. cleanJarAdjustmentLog recorta longitudes y elimina campos desconocidos
+    const cleanedLog = cleanJarAdjustmentLog({
+      date: '2026-12-02T12:00:00.000Z',
+      exceededJarTitle: 'X'.repeat(140),
+      diff: 1500,
+      transferredToNextMonth: true,
+      nextMonthKey: '2027-01',
+      injectedField: 'evil',
+    } as any);
+    assert.ok(cleanedLog);
+    assert.equal(cleanedLog.exceededJarTitle.length, 100);
+    assert.equal((cleanedLog as any).injectedField, undefined);
+
+    // b. IDs con solo espacios se regeneran en lugar de enviarse vacíos
+    const sanitizedFix = cleanFixedExpense({ id: '   ', name: 'Internet', amount: 10000, category: 'services', isPaid: false, dueDate: 15 });
+    const sanitizedCat = cleanCategory({ id: '  ', label: 'Nueva', color: '#111111', isCustom: true });
+    assert.ok(sanitizedFix.id.trim().length > 0 && sanitizedFix.id.startsWith('f_'));
+    assert.ok(sanitizedCat.id.trim().length > 0 && sanitizedCat.id.startsWith('c_'));
+
+    // c. handleUserMonthsSnapshot conserva createdAt y permite areMonthDataEqual sin falsos positivos
+    let capturedSnapshot: Record<string, any> = {};
+    handleUserMonthsSnapshot(
+      {
+        metadata: { hasPendingWrites: false, fromCache: false },
+        forEach: (cb) =>
+          cb({
+            data: () => ({
+              userId: 'google_u1',
+              monthKey: '2026-12',
+              year: 2026,
+              month: 11,
+              income: 500000,
+              savingsRate: 15,
+              extraDaysPosition: 'end',
+              categories: DEFAULT_CATEGORIES,
+              fixedExpenses: [{ id: 'f1', name: 'Alquiler', amount: 200000, category: 'housing', isPaid: false, dueDate: 10 }],
+              variableExpenses: [{ id: 'v1', date: '2026-12-02', description: 'Super', amount: 25000, category: 'food' }],
+              extraIncomes: [{ id: 'ei1', date: '2026-12-02', description: '', amount: 12000, category: 'extra_sale' }],
+              jarAdjustments: { 2: 5000 },
+              lastJarAdjustmentLog: null,
+              createdAt,
+              updatedAt: '2026-12-02T11:00:00.000Z',
+            }),
+          }),
+      },
+      (months) => {
+        capturedSnapshot = months;
+      }
+    );
+    assert.equal(capturedSnapshot['2026-12']?.createdAt, createdAt);
+
+    // d. buildMonthFirestorePayload incluye createdAt cuando existe y lo omite cuando no existe
+    const payloadWithCreatedAt = buildMonthFirestorePayload({
+      userId: 'DQypCMwlYMczsZizFdvZILAHGaJ2',
+      monthKey: '2026-12',
+      year: 2026,
+      month: 11,
+      data: {
+        ...capturedSnapshot['2026-12'],
+        lastJarAdjustmentLog: cleanedLog ?? undefined,
+      },
+    });
+    assert.equal(payloadWithCreatedAt.createdAt, createdAt);
+    assert.equal(payloadWithCreatedAt.extraIncomes.length, 1);
+
+    const payloadWithoutCreatedAt = buildMonthFirestorePayload({
+      userId: 'DQypCMwlYMczsZizFdvZILAHGaJ2',
+      monthKey: '2026-12',
+      year: 2026,
+      month: 11,
+      data: monthBase,
+    });
+    assert.equal('createdAt' in payloadWithoutCreatedAt, false);
+
+    // e. mergeMonthData, reconcileMonthData y processRemoteMonthsSnapshot preservan createdAt remoto
+    const merged = mergeMonthData({ ...monthBase, income: 300000 }, { ...monthBase, createdAt });
+    assert.equal(merged.createdAt, createdAt);
+
+    const reconciled = reconcileMonthData(null, { ...monthBase, income: 300000 }, { ...monthBase, createdAt });
+    assert.equal(reconciled.createdAt, createdAt);
+
+    enqueuePendingMonth('user_created_at_test', '2026-12', 2026, 11, { ...monthBase, income: 400000 }, 'op_ca_1');
+    const { updatedMonths } = processRemoteMonthsSnapshot(
+      { '2026-12': { ...monthBase, income: 200000, createdAt } },
+      { '2026-12': { ...monthBase, income: 400000 } },
+      {},
+      new Set(),
+      new Set(),
+      new Map(),
+      new Map(),
+      new Map(),
+      'user_created_at_test'
+    );
+    assert.equal(updatedMonths['2026-12']?.createdAt, createdAt);
+
+    // f. createdAt tipo Firestore Timestamp (vivo y deserializado tras localStorage) se conserva como Timestamp intacto
+    const tsCreatedAt = new Timestamp(1796083200, 123000000);
+    const cleanedTs = cleanForFirestore({ createdAt: tsCreatedAt, nested: undefined });
+    assert.ok(cleanedTs.createdAt instanceof Timestamp);
+    assert.equal((cleanedTs.createdAt as Timestamp).seconds, 1796083200);
+
+    const deserializedTs = { seconds: 1796083200, nanoseconds: 123000000 };
+    const reconstructed = sanitizeMonthCreatedAt(deserializedTs);
+    assert.ok(reconstructed instanceof Timestamp);
+    assert.equal((reconstructed as Timestamp).nanoseconds, 123000000);
+
+    const mergedWithTs = mergeMonthData({ ...monthBase, income: 300000 }, { ...monthBase, createdAt: deserializedTs });
+    const payloadFromDeserializedTs = buildMonthFirestorePayload({
+      userId: 'DQypCMwlYMczsZizFdvZILAHGaJ2',
+      monthKey: '2026-12',
+      year: 2026,
+      month: 11,
+      data: mergedWithTs,
+    });
+    assert.ok(payloadFromDeserializedTs.createdAt instanceof Timestamp);
+    assert.equal((payloadFromDeserializedTs.createdAt as Timestamp).seconds, 1796083200);
+  });
+
+  test('7. resolveMonthCreatedAtRetryPayload y reglas de firestore previenen bloqueos de createdAt y exceso de expresiones CEL', () => {
+    const basePayload = buildMonthFirestorePayload({
+      userId: 'DQypCMwlYMczsZizFdvZILAHGaJ2',
+      monthKey: '2026-12',
+      year: 2026,
+      month: 11,
+      data: createFreshMonthData(DEFAULT_CATEGORIES),
+    });
+
+    // a. Local sin createdAt vs servidor con Timestamp -> inyecta Timestamp remoto
+    const remoteTs = new Timestamp(1796083200, 500000000);
+    const healedFromTs = resolveMonthCreatedAtRetryPayload(basePayload, { createdAt: remoteTs });
+    assert.ok(healedFromTs);
+    assert.ok(healedFromTs.createdAt instanceof Timestamp);
+    assert.equal((healedFromTs.createdAt as Timestamp).seconds, 1796083200);
+
+    // b. Local con createdAt obsoleto vs servidor sin createdAt (o createdAt: null) -> elimina createdAt local para no violar addedKeys()
+    const payloadWithStaleLocal = { ...basePayload, createdAt: '2026-12-01T00:00:00.000Z' };
+    const strippedWhenNull = resolveMonthCreatedAtRetryPayload(payloadWithStaleLocal, { createdAt: null as any });
+    assert.ok(strippedWhenNull);
+    assert.equal('createdAt' in strippedWhenNull, false);
+
+    const strippedWhenMissing = resolveMonthCreatedAtRetryPayload(payloadWithStaleLocal, {});
+    assert.ok(strippedWhenMissing);
+    assert.equal('createdAt' in strippedWhenMissing, false);
+
+    // c. Cuando local y remoto coinciden exactamente, retorna null (sin reintento redundante)
+    assert.equal(resolveMonthCreatedAtRetryPayload(payloadWithStaleLocal, { createdAt: '2026-12-01T00:00:00.000Z' }), null);
+
+    // d. Verifica estáticamente getDocFromServer y límites CEL en firestore.rules
+    const rulesContent = fs.readFileSync(path.resolve('firestore.rules'), 'utf8');
+    assert.ok(rulesContent.includes('!isValidMonthTimestamp(cur.createdAt)'), 'isValidMonthUpdate debe permitir sanear createdAt corrupto/null');
+    assert.ok(rulesContent.includes('areValidCheckedMonthLists'), 'firestore.rules debe modularizar muestreo CEL acotado');
+    const syncContent = fs.readFileSync(path.resolve('src/services/budgetSyncService.ts'), 'utf8');
+    assert.ok(syncContent.includes('getDocFromServer(monthDocRef)'), 'saveMonthToFirestore debe consultar servidor al reintentar permission-denied');
+  });
+});

@@ -2,9 +2,11 @@ import {
   doc, 
   setDoc, 
   getDoc, 
+  getDocFromServer,
   getDocs, 
   collection, 
   onSnapshot, 
+  Timestamp,
   Unsubscribe 
 } from 'firebase/firestore';
 import { db, auth, handleFirestoreError, logFirestoreListenerError, OperationType } from '../lib/firebase';
@@ -12,10 +14,12 @@ import { isSyncSessionValidatedForUser } from '../lib/syncSessionGate';
 import { 
   BudgetState, 
   MonthData, 
+  MonthTimestamp,
   CategoryInfo, 
   CurrencyCode,
   FixedExpense,
   VariableExpense,
+  ExtraIncome,
   getMonthKey
 } from '../types/budget';
 import { 
@@ -35,7 +39,11 @@ import {
   mergeMonthData,
   recoverLocalDataSources
 } from '../utils/storage';
-import { DEFAULT_CATEGORIES, normalizeDefaultCategoryLabel } from '../utils/currency';
+import {
+  DEFAULT_CATEGORIES,
+  normalizeDefaultCategoryLabel,
+  normalizeDefaultExtraIncomeCategoryLabel,
+} from '../utils/currency';
 import { normalizeIsoDateToMonthBounds } from '../utils/calendar';
 
 export interface UserProfileDoc {
@@ -65,8 +73,10 @@ export interface UserMonthDoc {
   categories: CategoryInfo[];
   fixedExpenses: unknown[];
   variableExpenses: unknown[];
+  extraIncomes?: unknown[];
   jarAdjustments?: Record<string | number, number>;
   lastJarAdjustmentLog?: MonthData['lastJarAdjustmentLog'] | null;
+  createdAt?: MonthTimestamp;
   updatedAt: string;
 }
 
@@ -160,9 +170,33 @@ export interface SyncResult {
  * Firestore strictly forbids `undefined` and will throw:
  * "Unsupported field value: undefined"
  */
+export function isFirestoreTimestampLike(
+  val: unknown
+): val is Timestamp | { seconds: number; nanoseconds: number; toDate?: () => Date } {
+  if (val instanceof Timestamp) return true;
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return false;
+  const candidate = val as { seconds?: unknown; nanoseconds?: unknown };
+  return (
+    typeof candidate.seconds === 'number' &&
+    Number.isFinite(candidate.seconds) &&
+    typeof candidate.nanoseconds === 'number' &&
+    Number.isFinite(candidate.nanoseconds)
+  );
+}
+
+/**
+ * Recursively cleans objects and arrays so that NO `undefined` values reach Google Cloud Firestore.
+ * Preserves Firestore Timestamp instances untouched instead of flattening them into plain maps.
+ */
 export function cleanForFirestore<T>(data: T): T {
   if (data === null || data === undefined) {
     return null as unknown as T;
+  }
+  if (data instanceof Timestamp) {
+    return data;
+  }
+  if (isFirestoreTimestampLike(data) && typeof (data as { toDate?: unknown }).toDate === 'function') {
+    return data;
   }
   if (Array.isArray(data)) {
     return data.map(item => cleanForFirestore(item)) as unknown as T;
@@ -200,6 +234,49 @@ export function sanitizeJarAdjustments(adj: unknown): Record<number, number> {
   return result;
 }
 
+export function sanitizeMonthTimestamp(ts: unknown): string | undefined {
+  if (typeof ts !== 'string') return undefined;
+  const trimmed = ts.trim();
+  if (trimmed.length < 10 || trimmed.length > 50) return undefined;
+  return trimmed;
+}
+
+export function sanitizeMonthCreatedAt(ts: unknown): MonthTimestamp | undefined {
+  const iso = sanitizeMonthTimestamp(ts);
+  if (iso) return iso;
+  if (ts instanceof Timestamp) return ts;
+  if (isFirestoreTimestampLike(ts)) {
+    return new Timestamp(Math.trunc(ts.seconds), Math.trunc(ts.nanoseconds));
+  }
+  return undefined;
+}
+
+export function cleanJarAdjustmentLog(
+  log: MonthData['lastJarAdjustmentLog'] | unknown
+): MonthData['lastJarAdjustmentLog'] | null {
+  if (!log || typeof log !== 'object' || Array.isArray(log)) return null;
+  const raw = log as Record<string, unknown>;
+  const diffNum = Number(raw.diff);
+  const cleaned: NonNullable<MonthData['lastJarAdjustmentLog']> = {
+    date: typeof raw.date === 'string' && raw.date.trim() ? raw.date.trim().slice(0, 50) : new Date().toISOString(),
+    exceededJarTitle: typeof raw.exceededJarTitle === 'string' ? raw.exceededJarTitle.slice(0, 100) : '',
+    diff: Number.isFinite(diffNum) ? diffNum : 0,
+  };
+  if (typeof raw.transferredToNextMonth === 'boolean') {
+    cleaned.transferredToNextMonth = raw.transferredToNextMonth;
+  }
+  if (typeof raw.nextMonthKey === 'string' && raw.nextMonthKey.trim()) {
+    cleaned.nextMonthKey = raw.nextMonthKey.trim().slice(0, 20);
+  }
+  return cleaned;
+}
+
+function sanitizeEntityId(rawId: unknown, prefix: string): string {
+  const trimmed = typeof rawId === 'string' ? rawId.trim() : '';
+  if (trimmed) return trimmed.slice(0, 64);
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`.slice(0, 64);
+}
+
 /**
  * Sanitizes FixedExpense for Google Cloud Firestore.
  * The expiration date (`dueDate`) is completely OPTIONAL for all fixed expense categories:
@@ -208,7 +285,7 @@ export function sanitizeJarAdjustments(adj: unknown): Record<number, number> {
  */
 export function cleanFixedExpense(expense: FixedExpense | Record<string, any>): Record<string, any> {
   const item: Record<string, any> = {
-    id: String(expense.id || `f_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`).slice(0, 64),
+    id: sanitizeEntityId(expense.id, 'f'),
     name: String(expense.name || '').trim().slice(0, 150),
     amount: toSafeNonNegativeNumber(expense.amount),
     category: String(expense.category || 'other').slice(0, 64),
@@ -242,7 +319,7 @@ export function cleanVariableExpense(expense: VariableExpense | Record<string, a
   cleanDate = normalizedDate || new Date().toISOString().split('T')[0];
 
   return {
-    id: String(expense.id || `v_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`).slice(0, 64),
+    id: sanitizeEntityId(expense.id, 'v'),
     date: cleanDate,
     description: String(expense.description || (expense as any).name || '').trim().slice(0, 200),
     amount: toSafeNonNegativeNumber(expense.amount),
@@ -250,10 +327,30 @@ export function cleanVariableExpense(expense: VariableExpense | Record<string, a
   };
 }
 
+export function cleanExtraIncome(incomeItem: ExtraIncome | Record<string, any>): Record<string, any> {
+  let cleanDate = String(incomeItem.date || '').trim();
+  if (cleanDate.includes('T')) {
+    cleanDate = cleanDate.split('T')[0];
+  } else if (cleanDate.includes(' ')) {
+    cleanDate = cleanDate.split(' ')[0];
+  }
+  const normalizedDate = normalizeIsoDateToMonthBounds(cleanDate);
+  cleanDate = normalizedDate || new Date().toISOString().split('T')[0];
+
+  return {
+    id: sanitizeEntityId(incomeItem.id, 'ei'),
+    date: cleanDate,
+    description: String(incomeItem.description || (incomeItem as any).name || '').trim().slice(0, 200),
+    amount: toSafeNonNegativeNumber(incomeItem.amount),
+    category: String(incomeItem.category || 'extra_interest').slice(0, 64),
+  };
+}
+
 export function cleanCategory(cat: CategoryInfo | Record<string, any>): CategoryInfo {
+  const safeId = sanitizeEntityId(cat.id, 'c');
   const normalized = normalizeDefaultCategoryLabel({
-    id: String(cat.id || `c_${Math.random().toString(36).substr(2, 5)}`).slice(0, 64),
-    label: String(cat.label || cat.id || 'Categoría').slice(0, 100),
+    id: safeId,
+    label: String(cat.label || safeId || 'Categoría').slice(0, 100),
     color: String(cat.color || '#6366f1').slice(0, 32),
     ...(typeof cat.isCustom === 'boolean' ? { isCustom: cat.isCustom } : {}),
   });
@@ -272,6 +369,46 @@ export function cleanCategory(cat: CategoryInfo | Record<string, any>): Category
     item.badgeText = String(cat.badgeText).slice(0, 64);
   }
   return item;
+}
+
+export function buildMonthFirestorePayload(params: {
+  userId: string;
+  monthKey: string;
+  year: number;
+  month: number;
+  data: MonthData;
+  updatedAt?: string;
+  fallbackCategories?: CategoryInfo[];
+}): Record<string, any> {
+  const { userId, monthKey, year, month, data, updatedAt, fallbackCategories } = params;
+  const sourceCategories =
+    data.categories && data.categories.length > 0
+      ? data.categories
+      : (fallbackCategories && fallbackCategories.length > 0 ? fallbackCategories : DEFAULT_CATEGORIES);
+  const createdAt = sanitizeMonthCreatedAt(data.createdAt);
+
+  const payload: Record<string, any> = {
+    userId,
+    monthKey,
+    year,
+    month,
+    income: toSafeNonNegativeNumber(data.income),
+    savingsRate: Math.min(100, toSafeNonNegativeNumber(data.savingsRate)),
+    extraDaysPosition: data.extraDaysPosition === 'start' ? 'start' : 'end',
+    categories: sourceCategories.slice(0, 100).map(cleanCategory),
+    fixedExpenses: (data.fixedExpenses || []).slice(0, 300).map(cleanFixedExpense),
+    variableExpenses: (data.variableExpenses || []).slice(0, 1500).map(cleanVariableExpense),
+    extraIncomes: (data.extraIncomes || []).slice(0, 1500).map(cleanExtraIncome),
+    jarAdjustments: sanitizeJarAdjustments(data.jarAdjustments),
+    lastJarAdjustmentLog: cleanJarAdjustmentLog(data.lastJarAdjustmentLog),
+    updatedAt: sanitizeMonthTimestamp(updatedAt) || new Date().toISOString(),
+  };
+
+  if (createdAt) {
+    payload.createdAt = createdAt;
+  }
+
+  return cleanForFirestore(payload);
 }
 
 export function parseFixedExpenses(raw: unknown): FixedExpense[] {
@@ -300,6 +437,21 @@ export function parseVariableExpenses(raw: unknown): VariableExpense[] {
       description: String(v.description || ''),
       amount: toSafeNonNegativeNumber(v.amount),
       category: String(v.category || 'other'),
+    };
+  });
+}
+
+export function parseExtraIncomes(raw: unknown): ExtraIncome[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((ei: any) => {
+    const rawDate = String(ei.date || '');
+    const normalized = rawDate ? normalizeIsoDateToMonthBounds(rawDate) : null;
+    return {
+      id: String(ei.id || `ei_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`),
+      date: normalized || rawDate,
+      description: String(ei.description || ''),
+      amount: toSafeNonNegativeNumber(ei.amount),
+      category: String(ei.category || 'extra_interest'),
     };
   });
 }
@@ -386,6 +538,23 @@ export function areMonthDataEqual(a: MonthData | null | undefined, b: MonthData 
     }
   }
 
+  // Compare extra incomes
+  const aExtra = a.extraIncomes || [];
+  const bExtra = b.extraIncomes || [];
+  if (aExtra.length !== bExtra.length) return false;
+  for (const ae of aExtra) {
+    const be = bExtra.find(ei => ei.id === ae.id);
+    if (!be) return false;
+    if (
+      ae.date !== be.date ||
+      ae.description !== be.description ||
+      Number(ae.amount || 0) !== Number(be.amount || 0) ||
+      ae.category !== be.category
+    ) {
+      return false;
+    }
+  }
+
   // Compare jar adjustments
   const aAdj = (a.jarAdjustments || {}) as Record<string, number>;
   const bAdj = (b.jarAdjustments || {}) as Record<string, number>;
@@ -432,7 +601,9 @@ export function processRemoteMonthsSnapshot(
   deletedExpenseIds: Map<string, number>,
   deletedFixedIds: Map<string, number>,
   modifiedFixedIds?: Map<string, number>,
-  userId?: string | null
+  userId?: string | null,
+  pendingExtraIncomeIds?: Set<string>,
+  deletedExtraIncomeIds?: Map<string, number>
 ): {
   updatedMonths: Record<string, MonthData>;
   updatedConflicts: Record<string, MonthConflictInfo>;
@@ -455,7 +626,8 @@ export function processRemoteMonthsSnapshot(
       const localConflict = updatedConflicts[mKey].local;
       const hasConflictLocal = (Number(localConflict?.income) > 0) ||
         Boolean(localConflict?.fixedExpenses && localConflict.fixedExpenses.length > 0) ||
-        Boolean(localConflict?.variableExpenses && localConflict.variableExpenses.length > 0);
+        Boolean(localConflict?.variableExpenses && localConflict.variableExpenses.length > 0) ||
+        Boolean(localConflict?.extraIncomes && localConflict.extraIncomes.length > 0);
 
       if (!hasConflictLocal) {
         delete updatedConflicts[mKey];
@@ -489,6 +661,7 @@ export function processRemoteMonthsSnapshot(
     if (!isMonthInQueue) {
       const remoteFixedIds = new Set((remoteData.fixedExpenses || []).map(e => e.id));
       const remoteVarIds = new Set((remoteData.variableExpenses || []).map(e => e.id));
+      const remoteExtraIncIds = new Set((remoteData.extraIncomes || []).map(e => e.id));
 
       (remoteData.fixedExpenses || []).forEach(e => {
         pendingFixedIds.delete(e.id);
@@ -500,6 +673,11 @@ export function processRemoteMonthsSnapshot(
         pendingExpenseIds.delete(e.id);
         deletedExpenseIds.delete(e.id);
         deletedExpenseIds.delete(`${mKey}::${e.id}`);
+      });
+      (remoteData.extraIncomes || []).forEach(e => {
+        pendingExtraIncomeIds?.delete(e.id);
+        deletedExtraIncomeIds?.delete(e.id);
+        deletedExtraIncomeIds?.delete(`${mKey}::${e.id}`);
       });
 
       const scopedPrefix = `${mKey}::`;
@@ -513,7 +691,15 @@ export function processRemoteMonthsSnapshot(
           deletedExpenseIds.delete(k);
         }
       }
+      if (deletedExtraIncomeIds) {
+        for (const k of Array.from(deletedExtraIncomeIds.keys())) {
+          if (k.startsWith(scopedPrefix) && !remoteExtraIncIds.has(k.slice(scopedPrefix.length))) {
+            deletedExtraIncomeIds.delete(k);
+          }
+        }
+      }
 
+      const remoteCreatedAt = sanitizeMonthCreatedAt(remoteData.createdAt);
       updatedMonths[mKey] = {
         income: toSafeNonNegativeNumber(remoteData.income),
         savingsRate: Math.min(100, toSafeNonNegativeNumber(remoteData.savingsRate)),
@@ -521,8 +707,10 @@ export function processRemoteMonthsSnapshot(
         categories: (remoteData.categories || []).map(cleanCategory),
         fixedExpenses: (remoteData.fixedExpenses || []).map(cleanFixedExpense) as FixedExpense[],
         variableExpenses: (remoteData.variableExpenses || []).map(cleanVariableExpense) as VariableExpense[],
+        extraIncomes: (remoteData.extraIncomes || []).map(cleanExtraIncome) as ExtraIncome[],
         jarAdjustments: sanitizeJarAdjustments(remoteData.jarAdjustments),
-        lastJarAdjustmentLog: remoteData.lastJarAdjustmentLog ? cleanForFirestore(remoteData.lastJarAdjustmentLog) : undefined,
+        lastJarAdjustmentLog: remoteData.lastJarAdjustmentLog ? (cleanJarAdjustmentLog(remoteData.lastJarAdjustmentLog) ?? undefined) : undefined,
+        ...(remoteCreatedAt ? { createdAt: remoteCreatedAt } : {}),
       };
       continue;
     }
@@ -555,6 +743,15 @@ export function processRemoteMonthsSnapshot(
       return true;
     });
 
+    const cleanRemoteExtraInc = (remoteData.extraIncomes || []).filter(e => {
+      if (!deletedExtraIncomeIds) return true;
+      const entry = getTombstoneEntry(deletedExtraIncomeIds, e.id);
+      if (!entry) return true;
+      if (now - entry.deletedAt < 60000) return false;
+      deletedExtraIncomeIds.delete(entry.key);
+      return true;
+    });
+
     const cleanRemoteFixIds = new Set(cleanRemoteFixed.map(e => e.id));
     const pendingFixExpenses = (localData.fixedExpenses || []).filter(
       e => (pendingFixedIds.has(e.id) || isMonthInQueue) && !cleanRemoteFixIds.has(e.id) && !hasTombstoneEntry(deletedFixedIds, e.id)
@@ -576,6 +773,17 @@ export function processRemoteMonthsSnapshot(
     );
     cleanRemoteVar.forEach(e => pendingExpenseIds.delete(e.id));
 
+    const cleanRemoteExtraIncIds = new Set(cleanRemoteExtraInc.map(e => e.id));
+    const pendingExtraInc = (localData.extraIncomes || []).filter(
+      e =>
+        (Boolean(pendingExtraIncomeIds?.has(e.id)) || isMonthInQueue) &&
+        !cleanRemoteExtraIncIds.has(e.id) &&
+        (!deletedExtraIncomeIds || !hasTombstoneEntry(deletedExtraIncomeIds, e.id))
+    );
+    cleanRemoteExtraInc.forEach(e => pendingExtraIncomeIds?.delete(e.id));
+
+    const preservedCreatedAt =
+      sanitizeMonthCreatedAt(remoteData.createdAt) ?? sanitizeMonthCreatedAt(localData.createdAt);
     updatedMonths[mKey] = {
       income: toSafeNonNegativeNumber(localData.income),
       savingsRate: Math.min(100, toSafeNonNegativeNumber(localData.savingsRate)),
@@ -585,8 +793,10 @@ export function processRemoteMonthsSnapshot(
         : (remoteData.categories || []).map(cleanCategory),
       variableExpenses: [...cleanRemoteVar, ...pendingVarExpenses],
       fixedExpenses: [...reconciledFixed, ...pendingFixExpenses],
+      extraIncomes: [...cleanRemoteExtraInc, ...pendingExtraInc],
       jarAdjustments: sanitizeJarAdjustments(localData.jarAdjustments),
-      lastJarAdjustmentLog: localData.lastJarAdjustmentLog ? cleanForFirestore(localData.lastJarAdjustmentLog) : undefined,
+      lastJarAdjustmentLog: localData.lastJarAdjustmentLog ? (cleanJarAdjustmentLog(localData.lastJarAdjustmentLog) ?? undefined) : undefined,
+      ...(preservedCreatedAt ? { createdAt: preservedCreatedAt } : {}),
     };
   }
 
@@ -609,6 +819,7 @@ export async function fetchMonthsFromFirestore(userId: string): Promise<Record<s
     monthsSnap.forEach((dSnap) => {
       const d = dSnap.data() as UserMonthDoc;
       if (d && d.monthKey) {
+        const remoteCreatedAt = sanitizeMonthCreatedAt(d.createdAt);
         remoteMonths[d.monthKey] = {
           income: toSafeNonNegativeNumber(d.income),
           savingsRate: Math.min(100, toSafeNonNegativeNumber(d.savingsRate)),
@@ -616,8 +827,10 @@ export async function fetchMonthsFromFirestore(userId: string): Promise<Record<s
           categories: parseCategories(d.categories),
           fixedExpenses: parseFixedExpenses(d.fixedExpenses),
           variableExpenses: parseVariableExpenses(d.variableExpenses),
+          extraIncomes: parseExtraIncomes(d.extraIncomes),
           jarAdjustments: sanitizeJarAdjustments(d.jarAdjustments),
-          lastJarAdjustmentLog: d.lastJarAdjustmentLog ?? undefined,
+          lastJarAdjustmentLog: d.lastJarAdjustmentLog ? (cleanJarAdjustmentLog(d.lastJarAdjustmentLog) ?? undefined) : undefined,
+          ...(remoteCreatedAt ? { createdAt: remoteCreatedAt } : {}),
         };
       }
     });
@@ -740,20 +953,29 @@ export async function fetchAndSyncUserData(
           } else {
             const localVarIds = new Set((localData.variableExpenses || []).map(e => e.id));
             const localFixIds = new Set((localData.fixedExpenses || []).map(e => e.id));
+            const localExtraIncIds = new Set((localData.extraIncomes || []).map(e => e.id));
 
             // Variable expenses: keep all local (including new and edited), plus any remote not in local
             const remoteOnlyVar = (remoteMonth.variableExpenses || []).filter(e => !localVarIds.has(e.id));
             const mergedVar = [...(localData.variableExpenses || []), ...remoteOnlyVar];
 
+            // Extra incomes: keep all local (including new and edited), plus any remote not in local
+            const remoteOnlyExtraInc = (remoteMonth.extraIncomes || []).filter(e => !localExtraIncIds.has(e.id));
+            const mergedExtraInc = [...(localData.extraIncomes || []), ...remoteOnlyExtraInc];
+
             // Fixed expenses: keep all local (preserves isPaid: true, amounts, new additions), plus any remote not in local
             const remoteOnlyFix = (remoteMonth.fixedExpenses || []).filter(e => !localFixIds.has(e.id));
             const mergedFix = [...(localData.fixedExpenses || []), ...remoteOnlyFix];
 
+            const preservedCreatedAt =
+              sanitizeMonthCreatedAt(remoteMonth.createdAt) ?? sanitizeMonthCreatedAt(localData.createdAt);
             finalMonths[mKey] = {
               ...remoteMonth,
               ...localData,
               variableExpenses: mergedVar,
               fixedExpenses: mergedFix,
+              extraIncomes: mergedExtraInc,
+              ...(preservedCreatedAt ? { createdAt: preservedCreatedAt } : {}),
             };
           }
         } else if (!remoteMonth) {
@@ -761,7 +983,8 @@ export async function fetchAndSyncUserData(
           finalMonths[mKey] = localData;
           const hasLocalContent = (Number(localData.income) > 0) ||
             (localData.fixedExpenses && localData.fixedExpenses.length > 0) ||
-            (localData.variableExpenses && localData.variableExpenses.length > 0);
+            (localData.variableExpenses && localData.variableExpenses.length > 0) ||
+            (localData.extraIncomes && localData.extraIncomes.length > 0);
           if (hasLocalContent && !pendingMonthKeys.has(mKey)) {
             const [yStr, moStr] = mKey.split('-');
             const parsedY = parseInt(yStr, 10);
@@ -785,14 +1008,19 @@ export async function fetchAndSyncUserData(
               // El remoto es una cáscara vacía (ej. creada al abrir por primera vez en otra pestaña o PC).
               // Preservar los datos reales del usuario y subir a Google Firestore inmediatamente.
               delete conflicts[mKey];
-              finalMonths[mKey] = localData;
+              const remoteCreatedAt = sanitizeMonthCreatedAt(remoteMonth.createdAt);
+              const preservedLocal: MonthData =
+                remoteCreatedAt && !localData.createdAt
+                  ? { ...localData, createdAt: remoteCreatedAt }
+                  : localData;
+              finalMonths[mKey] = preservedLocal;
               if (!pendingMonthKeys.has(mKey)) {
                 const [yStr, moStr] = mKey.split('-');
                 const parsedY = parseInt(yStr, 10);
                 const parsedM = parseInt(moStr, 10) - 1;
                 const mYear = !isNaN(parsedY) ? parsedY : new Date().getFullYear();
                 const mMonth = !isNaN(parsedM) ? parsedM : new Date().getMonth();
-                enqueuePendingMonth(userId, mKey, mYear, mMonth, localData, generateOpId());
+                enqueuePendingMonth(userId, mKey, mYear, mMonth, preservedLocal, generateOpId());
               }
             } else if (!hasLocalContent) {
               // El local es solo una plantilla vacía (este dispositivo aún no tenía datos o recién inicia sesión).
@@ -909,6 +1137,7 @@ export async function fetchAndSyncUserData(
     Object.values(localBudgetState.monthsData).some(m =>
       (m.variableExpenses && m.variableExpenses.length > 0) ||
       (m.fixedExpenses && m.fixedExpenses.length > 0) ||
+      (m.extraIncomes && m.extraIncomes.length > 0) ||
       (m.income && m.income > 0)
     )
   );
@@ -964,20 +1193,14 @@ export async function fetchAndSyncUserData(
     const mYear = !isNaN(parsedY) ? parsedY : currentOngoingYear;
     const mMonth = !isNaN(parsedM) ? parsedM : currentOngoingMonth;
     try {
-      const payload = cleanForFirestore({
+      const payload = buildMonthFirestorePayload({
         userId,
         monthKey: mKey,
         year: mYear,
         month: mMonth,
-        income: toSafeNonNegativeNumber(mData.income),
-        savingsRate: Math.min(100, toSafeNonNegativeNumber(mData.savingsRate)),
-        extraDaysPosition: mData.extraDaysPosition === 'start' ? 'start' : 'end',
-        categories: (mData.categories || finalCategories).map(cleanCategory),
-        fixedExpenses: (mData.fixedExpenses || []).map(cleanFixedExpense),
-        variableExpenses: (mData.variableExpenses || []).map(cleanVariableExpense),
-        jarAdjustments: sanitizeJarAdjustments(mData.jarAdjustments),
-        lastJarAdjustmentLog: mData.lastJarAdjustmentLog ? cleanForFirestore(mData.lastJarAdjustmentLog) : null,
+        data: mData,
         updatedAt: nowIso,
+        fallbackCategories: finalCategories,
       });
       await setDoc(doc(db, 'users', userId, 'months', mKey), payload);
     } catch (error) {
@@ -1060,6 +1283,36 @@ export function verifyUserAuthorization(userId: string): void {
   }
 }
 
+export function resolveMonthCreatedAtRetryPayload(
+  payload: Record<string, any>,
+  remoteData: Partial<UserMonthDoc> | undefined
+): Record<string, any> | null {
+  const remoteCreatedAt = sanitizeMonthCreatedAt(remoteData?.createdAt);
+  if (remoteCreatedAt !== undefined) {
+    const localCreatedAt = payload.createdAt;
+    const alreadySame =
+      typeof localCreatedAt === 'string' && typeof remoteCreatedAt === 'string'
+        ? localCreatedAt === remoteCreatedAt
+        : localCreatedAt instanceof Timestamp &&
+          remoteCreatedAt instanceof Timestamp &&
+          localCreatedAt.seconds === remoteCreatedAt.seconds &&
+          localCreatedAt.nanoseconds === remoteCreatedAt.nanoseconds;
+    if (!('createdAt' in payload) || !alreadySame) {
+      return { ...payload, createdAt: remoteCreatedAt };
+    }
+    return null;
+  }
+
+  // Server doc has no valid createdAt (missing or null/corrupted legacy value): strip stale client createdAt
+  if ('createdAt' in payload) {
+    const cleanedRetryPayload = { ...payload };
+    delete cleanedRetryPayload.createdAt;
+    return cleanedRetryPayload;
+  }
+
+  return null;
+}
+
 /**
  * Saves a single month data record to Firestore.
  * Automatically sanitizes fixedExpenses and all fields so that omitted due dates
@@ -1083,22 +1336,45 @@ export async function saveMonthToFirestore(
     const effectiveMonth = !isNaN(derivedMonth) ? derivedMonth : month;
 
     const monthDocRef = doc(db, 'users', userId, 'months', monthKey);
-    const payload = cleanForFirestore({
+    const payload = buildMonthFirestorePayload({
       userId,
       monthKey,
       year: effectiveYear,
       month: effectiveMonth,
-      income: toSafeNonNegativeNumber(data.income),
-      savingsRate: Math.min(100, toSafeNonNegativeNumber(data.savingsRate)),
-      extraDaysPosition: data.extraDaysPosition === 'start' ? 'start' : 'end',
-      categories: (data.categories && data.categories.length > 0 ? data.categories : DEFAULT_CATEGORIES).map(cleanCategory),
-      fixedExpenses: (data.fixedExpenses || []).map(cleanFixedExpense),
-      variableExpenses: (data.variableExpenses || []).map(cleanVariableExpense),
-      jarAdjustments: sanitizeJarAdjustments(data.jarAdjustments),
-      lastJarAdjustmentLog: data.lastJarAdjustmentLog ? cleanForFirestore(data.lastJarAdjustmentLog) : null,
-      updatedAt: new Date().toISOString(),
+      data,
     });
-    await withTimeout(setDoc(monthDocRef, payload), 25000);
+
+    try {
+      await withTimeout(setDoc(monthDocRef, payload), 25000);
+    } catch (writeError) {
+      const errMsg = writeError instanceof Error ? writeError.message : String(writeError);
+      const errCode = (writeError as { code?: string })?.code || '';
+      const isPermissionError =
+        errCode === 'permission-denied' ||
+        errCode === 'firestore/permission-denied' ||
+        errMsg.includes('Missing or insufficient permissions') ||
+        errMsg.includes('permission-denied') ||
+        errMsg.includes('PERMISSION_DENIED');
+
+      // Self-heal if remote server doc carries a different/immutable/missing/corrupted `createdAt` vs local state
+      if (isPermissionError) {
+        const existingSnap = await withTimeout(getDocFromServer(monthDocRef), 10000)
+          .catch(() => withTimeout(getDoc(monthDocRef), 10000))
+          .catch(() => null);
+        if (existingSnap?.exists()) {
+          const retryPayload = resolveMonthCreatedAtRetryPayload(
+            payload,
+            existingSnap.data() as Partial<UserMonthDoc> | undefined
+          );
+          if (retryPayload) {
+            await withTimeout(setDoc(monthDocRef, retryPayload), 25000);
+            return;
+          }
+        }
+      }
+
+      throw writeError;
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -1145,6 +1421,77 @@ export async function fetchGlobalCategoriesFromFirestore(
     const cData = catsSnap.data() as UserCategoriesDoc;
     if (cData && Array.isArray(cData.categories)) {
       return cData.categories.map(normalizeDefaultCategoryLabel);
+    }
+    return null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export function cleanExtraIncomeCategory(cat: CategoryInfo | Record<string, any>): CategoryInfo {
+  const safeId = sanitizeEntityId(cat.id, 'cat');
+  const normalized = normalizeDefaultExtraIncomeCategoryLabel({
+    id: safeId,
+    label: String(cat.label || safeId || 'Categoría').slice(0, 100),
+    color: String(cat.color || '#0d9488').slice(0, 32),
+    ...(typeof cat.isCustom === 'boolean' ? { isCustom: cat.isCustom } : {}),
+  });
+  const item: CategoryInfo = {
+    id: normalized.id,
+    label: normalized.label,
+    color: normalized.color,
+  };
+  if (typeof cat.isCustom === 'boolean') {
+    item.isCustom = cat.isCustom;
+  }
+  if (cat.badgeBg) {
+    item.badgeBg = String(cat.badgeBg).slice(0, 64);
+  }
+  if (cat.badgeText) {
+    item.badgeText = String(cat.badgeText).slice(0, 64);
+  }
+  return item;
+}
+
+/**
+ * Saves Extra Income categories to Firestore (/users/{userId}/categories/extraIncomes)
+ */
+export async function saveExtraIncomeCategoriesToFirestore(
+  userId: string,
+  categories: CategoryInfo[]
+): Promise<void> {
+  verifyUserAuthorization(userId);
+  const path = `users/${userId}/categories/extraIncomes`;
+  try {
+    const catsRef = doc(db, 'users', userId, 'categories', 'extraIncomes');
+    const payload = cleanForFirestore({
+      userId,
+      categories: (categories || []).map(cleanExtraIncomeCategory),
+      updatedAt: new Date().toISOString(),
+    });
+    await withTimeout(setDoc(catsRef, payload), 25000);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * Fetches Extra Income categories from Firestore (/users/{userId}/categories/extraIncomes)
+ */
+export async function fetchExtraIncomeCategoriesFromFirestore(
+  userId: string
+): Promise<CategoryInfo[] | null> {
+  verifyUserAuthorization(userId);
+  const path = `users/${userId}/categories/extraIncomes`;
+  try {
+    const catsRef = doc(db, 'users', userId, 'categories', 'extraIncomes');
+    const catsSnap = await withTimeout(getDoc(catsRef), 25000);
+    if (!catsSnap.exists()) {
+      return null;
+    }
+    const cData = catsSnap.data() as UserCategoriesDoc;
+    if (cData && Array.isArray(cData.categories)) {
+      return cData.categories.map(normalizeDefaultExtraIncomeCategoryLabel);
     }
     return null;
   } catch (error) {
@@ -1329,6 +1676,19 @@ export function reconcileMonthData(
     }
   });
 
+  // 6b. Extra Incomes: union by id, excluding active tombstones
+  const extraIncMap = new Map<string, ExtraIncome>();
+  (remote.extraIncomes || []).forEach(ei => {
+    if (!tombstoneMap.has(ei.id)) {
+      extraIncMap.set(ei.id, { ...ei });
+    }
+  });
+  (local.extraIncomes || []).forEach(ei => {
+    if (!tombstoneMap.has(ei.id)) {
+      extraIncMap.set(ei.id, { ...ei });
+    }
+  });
+
   // 7. Jar Adjustments: merge map entries
   const jarAdjustments = {
     ...(remote.jarAdjustments || {}),
@@ -1337,6 +1697,10 @@ export function reconcileMonthData(
 
   // 8. Last Jar Adjustment Log: prefer local if present, else remote
   const lastJarAdjustmentLog = local.lastJarAdjustmentLog ?? remote.lastJarAdjustmentLog;
+  const createdAt =
+    sanitizeMonthCreatedAt(remote.createdAt) ??
+    sanitizeMonthCreatedAt(local.createdAt) ??
+    sanitizeMonthCreatedAt(base?.createdAt);
 
   return {
     income,
@@ -1345,8 +1709,10 @@ export function reconcileMonthData(
     categories: Array.from(categoryMap.values()),
     fixedExpenses: Array.from(fixedMap.values()),
     variableExpenses: Array.from(variableMap.values()),
+    extraIncomes: Array.from(extraIncMap.values()),
     jarAdjustments: Object.keys(jarAdjustments).length > 0 ? jarAdjustments : undefined,
     lastJarAdjustmentLog: lastJarAdjustmentLog ?? undefined,
+    ...(createdAt ? { createdAt } : {}),
   };
 }
 
@@ -1361,6 +1727,7 @@ export interface ProcessPendingSyncQueueOptions {
     data: MonthData
   ) => Promise<void>;
   saveCategoriesFn?: (userId: string, categories: CategoryInfo[]) => Promise<void>;
+  saveExtraIncomeCategoriesFn?: (userId: string, categories: CategoryInfo[]) => Promise<void>;
   savePreferencesFn?: (
     userId: string,
     preferences: { currency?: CurrencyCode; language?: string }
@@ -1404,6 +1771,7 @@ export async function processPendingSyncQueue(
 
   const saveMonthFn = options?.saveMonthFn ?? saveMonthToFirestoreSerialized;
   const saveCategoriesFn = options?.saveCategoriesFn ?? saveGlobalCategoriesToFirestore;
+  const saveExtraIncomeCategoriesFn = options?.saveExtraIncomeCategoriesFn ?? saveExtraIncomeCategoriesToFirestore;
   const savePreferencesFn = options?.savePreferencesFn ?? saveUserPreferencesToFirestore;
 
   let synced = 0;
@@ -1424,6 +1792,12 @@ export async function processPendingSyncQueue(
         }
       } else if (currentItem.type === 'categories' && currentItem.categories) {
         await saveCategoriesFn(currentItem.userId, currentItem.categories);
+        const removed = removePendingSyncItemIfMatch(currentItem.id, itemOpId);
+        if (removed) {
+          synced++;
+        }
+      } else if (currentItem.type === 'extraIncomeCategories' && currentItem.categories) {
+        await saveExtraIncomeCategoriesFn(currentItem.userId, currentItem.categories);
         const removed = removePendingSyncItemIfMatch(currentItem.id, itemOpId);
         if (removed) {
           synced++;
@@ -1463,6 +1837,7 @@ export function handleUserMonthsSnapshot(
   snapshot.forEach((docSnap) => {
     const d = docSnap.data() as UserMonthDoc;
     if (d && d.monthKey) {
+      const remoteCreatedAt = sanitizeMonthCreatedAt(d.createdAt);
       monthsMap[d.monthKey] = {
         income: toSafeNonNegativeNumber(d.income),
         savingsRate: Math.min(100, toSafeNonNegativeNumber(d.savingsRate)),
@@ -1470,8 +1845,10 @@ export function handleUserMonthsSnapshot(
         categories: parseCategories(d.categories),
         fixedExpenses: parseFixedExpenses(d.fixedExpenses),
         variableExpenses: parseVariableExpenses(d.variableExpenses),
+        extraIncomes: parseExtraIncomes(d.extraIncomes),
         jarAdjustments: sanitizeJarAdjustments(d.jarAdjustments),
-        lastJarAdjustmentLog: d.lastJarAdjustmentLog ?? undefined,
+        lastJarAdjustmentLog: d.lastJarAdjustmentLog ? (cleanJarAdjustmentLog(d.lastJarAdjustmentLog) ?? undefined) : undefined,
+        ...(remoteCreatedAt ? { createdAt: remoteCreatedAt } : {}),
       };
     }
   });
@@ -1530,6 +1907,7 @@ export function subscribeToUserMonth(
         return;
       }
       const d = docSnap.data() as UserMonthDoc;
+      const remoteCreatedAt = sanitizeMonthCreatedAt(d.createdAt);
       onMonthUpdate({
         income: toSafeNonNegativeNumber(d.income),
         savingsRate: Math.min(100, toSafeNonNegativeNumber(d.savingsRate)),
@@ -1537,8 +1915,10 @@ export function subscribeToUserMonth(
         categories: parseCategories(d.categories),
         fixedExpenses: parseFixedExpenses(d.fixedExpenses),
         variableExpenses: parseVariableExpenses(d.variableExpenses),
+        extraIncomes: parseExtraIncomes(d.extraIncomes),
         jarAdjustments: sanitizeJarAdjustments(d.jarAdjustments),
-        lastJarAdjustmentLog: d.lastJarAdjustmentLog ?? undefined,
+        lastJarAdjustmentLog: d.lastJarAdjustmentLog ? (cleanJarAdjustmentLog(d.lastJarAdjustmentLog) ?? undefined) : undefined,
+        ...(remoteCreatedAt ? { createdAt: remoteCreatedAt } : {}),
       }, hasPendingWrites, fromCache);
     },
     (error) => {
@@ -1593,6 +1973,52 @@ export function subscribeToGlobalCategories(
     { includeMetadataChanges: true },
     (docSnap) => {
       handleGlobalCategoriesSnapshot(docSnap, onCategoriesUpdate);
+    },
+    (error) => {
+      logFirestoreListenerError(error, OperationType.GET, path);
+      if (onError) {
+        onError(error);
+      }
+    }
+  );
+}
+
+/**
+ * Processes a Firestore DocumentSnapshot for extra income categories (/users/{userId}/categories/extraIncomes).
+ */
+export function handleExtraIncomeCategoriesSnapshot(
+  docSnap: {
+    exists: () => boolean;
+    data: () => any;
+    metadata: { fromCache: boolean };
+  },
+  onCategoriesUpdate: (categories: CategoryInfo[], fromCache: boolean) => void
+): void {
+  const fromCache = Boolean(docSnap.metadata.fromCache);
+  if (docSnap.exists()) {
+    const data = docSnap.data() as UserCategoriesDoc;
+    if (data && Array.isArray(data.categories)) {
+      onCategoriesUpdate(data.categories.map(normalizeDefaultExtraIncomeCategoryLabel), fromCache);
+    }
+  }
+}
+
+/**
+ * Sets up real-time listener for Extra Income categories (/users/{userId}/categories/extraIncomes).
+ */
+export function subscribeToExtraIncomeCategories(
+  userId: string,
+  onCategoriesUpdate: (categories: CategoryInfo[], fromCache: boolean) => void,
+  onError?: (error: unknown) => void
+): Unsubscribe {
+  const path = `users/${userId}/categories/extraIncomes`;
+  const docRef = doc(db, 'users', userId, 'categories', 'extraIncomes');
+
+  return onSnapshot(
+    docRef,
+    { includeMetadataChanges: true },
+    (docSnap) => {
+      handleExtraIncomeCategoriesSnapshot(docSnap, onCategoriesUpdate);
     },
     (error) => {
       logFirestoreListenerError(error, OperationType.GET, path);

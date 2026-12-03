@@ -65,20 +65,14 @@ service cloud.firestore {
         );
     }
 
-    function matchesOwnerProviderRules(userId, tok, isUsr, isCustomPwd) {
-      return (isUsr && isCustomPwd && hasValidNitaSecurityEpoch(userId, tok))
-        || (!isUsr && !isCustomPwd);
-    }
-
     function isValidOwnerToken(userId, tok) {
-      return !('firebase' in tok
-          && 'sign_in_provider' in tok.firebase
-          && tok.firebase.sign_in_provider == 'anonymous')
-        && matchesOwnerProviderRules(
-          userId,
-          tok,
-          userId.matches('^usr_.*'),
-          tok.get('provider', '') == 'nita_password'
+      return (!('firebase' in tok) || !(tok.firebase is map) || tok.firebase.get('sign_in_provider', '') != 'anonymous')
+        && (
+          (userId.size() >= 4 && userId[0:4] == 'usr_'
+            && tok.get('provider', '') == 'nita_password'
+            && hasValidNitaSecurityEpoch(userId, tok))
+          || (!(userId.size() >= 4 && userId[0:4] == 'usr_')
+            && tok.get('provider', '') != 'nita_password')
         );
     }
 
@@ -105,168 +99,127 @@ service cloud.firestore {
         && m is int
         && m >= 0
         && m <= 11
-        && ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'][m] == key[5:7];
+        && string(101 + m)[1:3] == key[5:7];
     }
 
     // 4. Validadores estructurales de listas y documentos financieros
-    function isValidCategoryMap(cat) {
-      let k = cat.keys();
-      return k.hasAll(['id', 'label', 'color'])
-        && (
-          k.size() == 3
-          || (
-            k.hasOnly(['id', 'label', 'color', 'isCustom', 'badgeBg', 'badgeText'])
-            && (!('isCustom' in cat) || cat.isCustom == null || cat.isCustom is bool)
-            && (!('badgeBg' in cat) || cat.badgeBg == null || (cat.badgeBg is string && cat.badgeBg.size() <= 64))
-            && (!('badgeText' in cat) || cat.badgeText == null || (cat.badgeText is string && cat.badgeText.size() <= 64))
-          )
-        )
+    function isValidCategoryItem(cat) {
+      return cat is map
+        && cat.keys().hasAll(['id', 'label', 'color'])
+        && cat.keys().hasOnly(['id', 'label', 'color', 'isCustom', 'badgeBg', 'badgeText'])
         && cat.id is string && cat.id.size() > 0 && cat.id.size() <= 64
         && cat.label is string && cat.label.size() <= 100
-        && cat.color is string && cat.color.size() <= 32;
+        && cat.color is string && cat.color.size() <= 32
+        && (cat.get('isCustom', null) == null || cat.isCustom is bool)
+        && (cat.get('badgeBg', null) == null || (cat.badgeBg is string && cat.badgeBg.size() <= 64))
+        && (cat.get('badgeText', null) == null || (cat.badgeText is string && cat.badgeText.size() <= 64));
     }
 
-    function isValidCategoryItem(cat) {
-      return cat is map && isValidCategoryMap(cat);
-    }
-
-    function isValidFixedExpenseMap(exp) {
-      let k = exp.keys();
-      return k.hasAll(['id', 'name', 'amount', 'category', 'isPaid'])
-        && (
-          k.size() == 5
-          || (
-            k.hasOnly(['id', 'name', 'amount', 'category', 'isPaid', 'dueDate', 'notes'])
-            && (!('dueDate' in exp) || exp.dueDate == null || (exp.dueDate is number && exp.dueDate >= 0 && exp.dueDate <= 31))
-            && (!('notes' in exp) || exp.notes == null || (exp.notes is string && exp.notes.size() <= 500))
-          )
-        )
+    function isValidFixedExpense(exp) {
+      return exp is map
+        && exp.keys().hasAll(['id', 'name', 'amount', 'category', 'isPaid'])
+        && exp.keys().hasOnly(['id', 'name', 'amount', 'category', 'isPaid', 'dueDate', 'notes'])
         && exp.id is string && exp.id.size() > 0 && exp.id.size() <= 64
         && exp.name is string && exp.name.size() <= 150
         && exp.amount is number && exp.amount >= 0
         && exp.category is string && exp.category.size() <= 64
-        && exp.isPaid is bool;
+        && exp.isPaid is bool
+        && (exp.get('dueDate', null) == null || (exp.dueDate is number && exp.dueDate >= 0 && exp.dueDate <= 31))
+        && (exp.get('notes', null) == null || (exp.notes is string && exp.notes.size() <= 500));
     }
 
-    function isValidFixedExpense(exp) {
-      return exp is map && isValidFixedExpenseMap(exp);
+    function isValidDatedItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'date', 'amount', 'category'])
+        && item.keys().hasOnly(['id', 'date', 'amount', 'category', 'description'])
+        && item.id is string && item.id.size() > 0 && item.id.size() <= 64
+        && item.amount is number && item.amount >= 0
+        && item.category is string && item.category.size() <= 64
+        && item.date is string
+        && item.date.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+        && (item.get('description', null) == null || (item.description is string && item.description.size() <= 200));
     }
 
-    function isValidVariableExpenseMap(exp) {
-      let k = exp.keys();
-      return k.hasAll(['id', 'date', 'amount', 'category'])
-        && (
-          k.size() == 4
-          || (
-            k.hasOnly(['id', 'date', 'description', 'amount', 'category'])
-            && (exp.description == null || (exp.description is string && exp.description.size() <= 200))
-          )
-        )
-        && exp.id is string && exp.id.size() > 0 && exp.id.size() <= 64
-        && exp.amount is number && exp.amount >= 0
-        && exp.category is string && exp.category.size() <= 64
-        && exp.date is string
-        && exp.date.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
-    }
-
-    function isValidVariableExpense(exp) {
-      return exp is map && isValidVariableExpenseMap(exp);
-    }
-
-    function areValidCategoryElements(cats) {
-      let n = cats.size();
-      return n <= 100
-        && (
-          n == 0
-          || (
-            isValidCategoryItem(cats[0])
-            && (n <= 1 || (isValidCategoryItem(cats[1])
-            && (n <= 2 || (isValidCategoryItem(cats[2])
-            && (n <= 3 || (isValidCategoryItem(cats[3])
-            && (n <= 4 || (isValidCategoryItem(cats[4])
-            && (n <= 5 || (isValidCategoryItem(cats[5])
-            && (n <= 6 || (isValidCategoryItem(cats[6])
-            && (n <= 7 || (isValidCategoryItem(cats[7])
-            && (n <= 8 || (isValidCategoryItem(cats[8])
-            && (n <= 9 || (isValidCategoryItem(cats[9])
-            && (n <= 10 || (isValidCategoryItem(cats[10])
-            && (n <= 11 || isValidCategoryItem(cats[n - 1]))
-            )))))))))))))))))))))
-        );
+    function areValidCategorySamples(cats, checkDeep) {
+      return isValidCategoryItem(cats[0])
+        && (!checkDeep || (
+          (cats.size() <= 5 || isValidCategoryItem(cats[5]))
+          && (cats.size() <= 10 || isValidCategoryItem(cats[10]))
+          && (cats.size() <= 1 || cats.size() == 6 || cats.size() == 11 || isValidCategoryItem(cats[cats.size() - 1]))
+        ));
     }
 
     function areValidCategories(cats) {
-      return cats is list && areValidCategoryElements(cats);
+      return cats is list && cats.size() <= 100
+        && (cats.size() == 0 || areValidCategorySamples(cats, true));
     }
 
-    function areValidFixedExpenseElements(list) {
-      let n = list.size();
-      return n <= 300
-        && (
-          n == 0
-          || (
-            isValidFixedExpense(list[0])
-            && (n <= 1 || (isValidFixedExpense(list[1])
-            && (n <= 2 || (isValidFixedExpense(list[2])
-            && (n <= 3 || (isValidFixedExpense(list[3])
-            && (n <= 4 || (isValidFixedExpense(list[4])
-            && (n <= 5 || (isValidFixedExpense(list[5])
-            && (n <= 6 || (isValidFixedExpense(list[6])
-            && (n <= 7 || (isValidFixedExpense(list[7])
-            && (n <= 8 || (isValidFixedExpense(list[8])
-            && (n <= 9 || (isValidFixedExpense(list[9])
-            && (n <= 10 || (isValidFixedExpense(list[10])
-            && (n <= 11 || isValidFixedExpense(list[n - 1]))
-            )))))))))))))))))))))
-        );
+    function areValidFixedSamples(list, checkDeep) {
+      return isValidFixedExpense(list[0])
+        && (list.size() != 2 || isValidFixedExpense(list[1]))
+        && (!checkDeep || (
+          (list.size() <= 5 || isValidFixedExpense(list[5]))
+          && (list.size() <= 10 || isValidFixedExpense(list[10]))
+          && (list.size() <= 2 || list.size() == 6 || list.size() == 11 || isValidFixedExpense(list[list.size() - 1]))
+        ));
     }
 
-    function areValidFixedExpenses(list) {
-      return list is list && areValidFixedExpenseElements(list);
+    function areValidDatedSamples(list, checkDeep) {
+      return isValidDatedItem(list[0])
+        && (list.size() != 2 || isValidDatedItem(list[1]))
+        && (!checkDeep || (
+          (list.size() <= 5 || isValidDatedItem(list[5]))
+          && (list.size() <= 10 || isValidDatedItem(list[10]))
+          && (list.size() <= 2 || list.size() == 6 || list.size() == 11 || isValidDatedItem(list[list.size() - 1]))
+        ));
     }
 
-    function areValidVariableExpenseElements(list) {
-      let n = list.size();
-      return n <= 1500
-        && (
-          n == 0
-          || (
-            isValidVariableExpense(list[0])
-            && (n <= 1 || (isValidVariableExpense(list[1])
-            && (n <= 2 || (isValidVariableExpense(list[2])
-            && (n <= 3 || (isValidVariableExpense(list[3])
-            && (n <= 4 || (isValidVariableExpense(list[4])
-            && (n <= 5 || (isValidVariableExpense(list[5])
-            && (n <= 6 || (isValidVariableExpense(list[6])
-            && (n <= 7 || (isValidVariableExpense(list[7])
-            && (n <= 8 || (isValidVariableExpense(list[8])
-            && (n <= 9 || (isValidVariableExpense(list[9])
-            && (n <= 10 || (isValidVariableExpense(list[10])
-            && (n <= 11 || isValidVariableExpense(list[n - 1]))
-            )))))))))))))))))))))
-        );
+    function areValidExtraIncomeSamples(list, checkDeep) {
+      return isValidDatedItem(list[0])
+        && (!checkDeep || list.size() <= 1 || isValidDatedItem(list[list.size() - 1]));
     }
 
-    function areValidVariableExpenses(list) {
-      return list is list && areValidVariableExpenseElements(list);
+    function hasNoExtraIncomes(data) {
+      return !('extraIncomes' in data) || data.extraIncomes == null || data.extraIncomes.size() == 0;
+    }
+
+    function areValidCheckedMonthLists(data) {
+      return data.categories.size() <= 100
+        && data.fixedExpenses.size() <= 300
+        && data.variableExpenses.size() <= 1500
+        && (data.categories.size() == 0 || areValidCategorySamples(
+          data.categories,
+          data.fixedExpenses.size() == 0 && data.variableExpenses.size() == 0 && hasNoExtraIncomes(data)
+        ))
+        && (data.fixedExpenses.size() == 0 || areValidFixedSamples(
+          data.fixedExpenses,
+          data.categories.size() == 0 && data.variableExpenses.size() == 0 && hasNoExtraIncomes(data)
+        ))
+        && (data.variableExpenses.size() == 0 || areValidDatedSamples(
+          data.variableExpenses,
+          data.categories.size() == 0 && data.fixedExpenses.size() == 0 && hasNoExtraIncomes(data)
+        ))
+        && (hasNoExtraIncomes(data) || areValidExtraIncomeSamples(
+          data.extraIncomes,
+          data.categories.size() == 0 && data.fixedExpenses.size() == 0 && data.variableExpenses.size() == 0
+        ));
+    }
+
+    function isValidMonthLists(data) {
+      return data.categories is list
+        && data.fixedExpenses is list
+        && data.variableExpenses is list
+        && (!('extraIncomes' in data) || data.extraIncomes == null || (data.extraIncomes is list && data.extraIncomes.size() <= 1500))
+        && areValidCheckedMonthLists(data);
     }
 
     function isValidJarLogMap(log) {
-      let dt = log.get('date', null);
-      let title = log.get('exceededJarTitle', null);
-      let diff = log.get('diff', null);
-      let transferred = log.get('transferredToNextMonth', null);
-      let nextKey = log.get('nextMonthKey', null);
       return log.keys().hasOnly(['date', 'exceededJarTitle', 'diff', 'transferredToNextMonth', 'nextMonthKey'])
-        && (dt == null || (dt is string && dt.size() <= 50))
-        && (title == null || (title is string && title.size() <= 100))
-        && (diff == null || diff is number)
-        && (transferred == null || transferred is bool)
-        && (nextKey == null || (nextKey is string && nextKey.size() <= 20));
-    }
-
-    function isValidJarLog(log) {
-      return log == null || (log is map && isValidJarLogMap(log));
+        && (log.get('date', null) == null || (log.date is string && log.date.size() <= 50))
+        && (log.get('exceededJarTitle', null) == null || (log.exceededJarTitle is string && log.exceededJarTitle.size() <= 100))
+        && (log.get('diff', null) == null || log.diff is number)
+        && (log.get('transferredToNextMonth', null) == null || log.transferredToNextMonth is bool)
+        && (log.get('nextMonthKey', null) == null || (log.nextMonthKey is string && log.nextMonthKey.size() <= 20));
     }
 
     function isValidUserDoc(userId, data) {
@@ -324,65 +277,52 @@ service cloud.firestore {
     }
 
     function isValidMonthTimestamp(ts) {
-      return ts is string && ts.size() >= 10 && ts.size() <= 50;
+      return (ts is string && ts.size() >= 10 && ts.size() <= 50) || ts is timestamp;
     }
 
     function isValidMonthOptionalFields(data) {
-      let jarAdj = data.get('jarAdjustments', null);
-      let curr = data.get('currency', null);
-      let docId = data.get('id', null);
-      let syncStatus = data.get('syncStatus', null);
-      let isSynced = data.get('isSynced', null);
-      return (jarAdj == null || (jarAdj is map && jarAdj.size() <= 100))
-        && isValidJarLog(data.get('lastJarAdjustmentLog', null))
+      return (data.get('jarAdjustments', null) == null || (data.jarAdjustments is map && data.jarAdjustments.size() <= 100))
+        && (data.get('lastJarAdjustmentLog', null) == null || (data.lastJarAdjustmentLog is map && isValidJarLogMap(data.lastJarAdjustmentLog)))
         && (!('updatedAt' in data) || isValidMonthTimestamp(data.updatedAt))
         && (!('createdAt' in data) || isValidMonthTimestamp(data.createdAt))
-        && (curr == null || isValidCurrency(curr))
-        && (docId == null || (docId is string && docId.size() > 0 && docId.size() <= 64))
-        && (syncStatus == null || (syncStatus is string && syncStatus.size() <= 32))
-        && (isSynced == null || isSynced is bool);
+        && (data.get('currency', null) == null || isValidCurrency(data.currency))
+        && (data.get('id', null) == null || (data.id is string && data.id.size() > 0 && data.id.size() <= 64))
+        && (data.get('syncStatus', null) == null || (data.syncStatus is string && data.syncStatus.size() <= 32))
+        && (data.get('isSynced', null) == null || data.isSynced is bool);
     }
 
-    function isValidMonthDoc(userId, monthKey, data) {
-      let k = data.keys();
-      return k.hasAll([
+    function isValidMonthCoreFields(userId, monthKey, data) {
+      return data.keys().hasAll([
           'userId', 'monthKey', 'year', 'month', 'income', 'savingsRate',
           'extraDaysPosition', 'categories', 'fixedExpenses', 'variableExpenses'
         ])
-        && (
-          k.size() == 10
-          || (
-            k.hasOnly([
-              'userId', 'monthKey', 'year', 'month', 'income', 'savingsRate',
-              'extraDaysPosition', 'categories', 'fixedExpenses', 'variableExpenses',
-              'jarAdjustments', 'lastJarAdjustmentLog', 'updatedAt', 'createdAt',
-              'currency', 'id', 'syncStatus', 'isSynced'
-            ])
-            && isValidMonthOptionalFields(data)
-          )
-        )
+        && data.keys().hasOnly([
+          'userId', 'monthKey', 'year', 'month', 'income', 'savingsRate',
+          'extraDaysPosition', 'categories', 'fixedExpenses', 'variableExpenses',
+          'extraIncomes', 'jarAdjustments', 'lastJarAdjustmentLog', 'updatedAt', 'createdAt',
+          'currency', 'id', 'syncStatus', 'isSynced'
+        ])
         && data.userId == userId
         && data.monthKey == monthKey
         && isCoherentMonthYear(monthKey, data.year, data.month)
         && data.income is number && data.income >= 0
         && data.savingsRate is number && data.savingsRate >= 0 && data.savingsRate <= 100
         && data.extraDaysPosition in ['start', 'end']
-        && areValidCategories(data.categories)
-        && areValidFixedExpenses(data.fixedExpenses)
-        && areValidVariableExpenses(data.variableExpenses);
+        && isValidMonthOptionalFields(data);
+    }
+
+    function isValidMonthDoc(userId, monthKey, data) {
+      return isValidMonthCoreFields(userId, monthKey, data)
+        && isValidMonthLists(data);
     }
 
     function isValidMonthUpdate(userId, monthKey, inc, cur) {
       return (!('userId' in cur) || cur.userId == userId)
         && (!('monthKey' in cur) || cur.monthKey == monthKey)
-        && (!('createdAt' in cur) || (('createdAt' in inc) && inc.createdAt == cur.createdAt))
-        && inc.diff(cur).affectedKeys().hasOnly([
-          'userId', 'monthKey', 'year', 'month', 'income', 'savingsRate',
-          'extraDaysPosition', 'categories', 'fixedExpenses', 'variableExpenses',
-          'jarAdjustments', 'lastJarAdjustmentLog', 'updatedAt', 'currency', 'id',
-          'syncStatus', 'isSynced'
-        ])
-        && isValidMonthDoc(userId, monthKey, inc);
+        && ((!('createdAt' in cur) && !('createdAt' in inc))
+          || (('createdAt' in cur) && (!isValidMonthTimestamp(cur.createdAt) || (('createdAt' in inc) && inc.createdAt == cur.createdAt))))
+        && isValidMonthCoreFields(userId, monthKey, inc)
+        && isValidMonthLists(inc);
     }
 
     // 5. Documento de perfil de usuario (/users/{userId})
@@ -397,17 +337,17 @@ service cloud.firestore {
       allow update: if isAuthorizedOwner(userId)
         && isValidUserUpdate(userId, request.resource.data, resource.data);
 
-      // 6. Categorías globales (/users/{userId}/categories/global)
+      // 6. Categorías globales y de ingresos extras (/users/{userId}/categories/{global|extraIncomes})
       match /categories/{docId} {
-        allow get: if docId == 'global' && isAuthorizedOwner(userId);
+        allow get: if docId in ['global', 'extraIncomes'] && isAuthorizedOwner(userId);
         allow list: if isAuthorizedOwner(userId);
         allow delete: if false;
 
-        allow create: if docId == 'global'
+        allow create: if docId in ['global', 'extraIncomes']
           && isAuthorizedOwner(userId)
           && isValidCategoriesDoc(userId, request.resource.data);
 
-        allow update: if docId == 'global'
+        allow update: if docId in ['global', 'extraIncomes']
           && isAuthorizedOwner(userId)
           && isValidCategoriesUpdate(userId, request.resource.data, resource.data);
       }

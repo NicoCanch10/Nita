@@ -23,7 +23,7 @@ import {
 import { MetricCards } from '../src/components/MetricCards';
 import { FixedExpensesSection } from '../src/components/FixedExpensesSection';
 import { DailyExpensesSection } from '../src/components/DailyExpensesSection';
-import { FinancialHealthSection, computeBudgetHealthMetrics } from '../src/components/FinancialHealthSection';
+import { ExtraIncomesSection } from '../src/components/ExtraIncomesSection';
 import { TRANSLATION_MAP } from '../src/utils/translations';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -183,22 +183,6 @@ describe('NITA — Auditoría Severidad Menor: Soluciones y Verificación', () =
       })
     ).replace(/<!-- -->/g, '');
     assert.ok(metricHtml.includes('&lt;0.01%') || metricHtml.includes('<0.01%'));
-
-    const healthHtml = renderToStaticMarkup(
-      React.createElement(FinancialHealthSection, {
-        income: 30000,
-        savingsRate: tinyRate,
-        fixedExpenses: [],
-        variableExpenses: [],
-        categories: DEFAULT_CATEGORIES,
-        currency: 'ARS',
-        daysInMonth: 31,
-        exactWeeks: 31 / 7,
-        language: 'es',
-        collapsible: false,
-      })
-    ).replace(/<!-- -->/g, '');
-    assert.ok(healthHtml.includes('&lt;0.01%') || healthHtml.includes('<0.01%'));
   });
 
   test('6. Revertir transferencia entre meses de Frasco 5 preserva los ajustes independientes del mes siguiente', () => {
@@ -243,79 +227,38 @@ describe('NITA — Auditoría Severidad Menor: Soluciones y Verificación', () =
     assert.equal(storageSource.includes('escapeCsvCell'), false, 'escapeCsvCell debe estar eliminado');
   });
 
-  test('8. Diagnóstico 50/30/20 muestra alerta explícita de déficit cuando fijos + ahorro superan al ingreso', () => {
-    const deficitMetrics = computeBudgetHealthMetrics(1000, 20, [
-      { id: 'f1', name: 'Alquiler', amount: 900, category: 'housing', isPaid: false },
-    ]);
-    assert.equal(deficitMetrics.totalFixed, 900);
-    assert.equal(deficitMetrics.totalSavings, 200);
-    assert.equal(deficitMetrics.variableAmount, 0);
-    assert.equal(deficitMetrics.variablePct, 0);
-    assert.equal(deficitMetrics.hasBudgetDeficit, true);
-    assert.equal(deficitMetrics.budgetDeficit, 100);
-
-    const zeroIncomeDeficit = computeBudgetHealthMetrics(0, 10, [
-      { id: 'f1', name: 'Internet', amount: 500, category: 'subscriptions', isPaid: false },
-    ]);
-    assert.equal(zeroIncomeDeficit.hasBudgetDeficit, true);
-    assert.equal(zeroIncomeDeficit.budgetDeficit, 500);
-
-    const balancedMetrics = computeBudgetHealthMetrics(1000, 20, [
-      { id: 'f1', name: 'Alquiler', amount: 500, category: 'housing', isPaid: false },
-    ]);
-    assert.equal(balancedMetrics.hasBudgetDeficit, false);
-    assert.equal(balancedMetrics.budgetDeficit, 0);
-    assert.equal(balancedMetrics.variableAmount, 300);
-
-    // En UI SSR muestra data-testid="budget-deficit-alert" solo cuando hay déficit
-    const deficitHtml = renderToStaticMarkup(
-      React.createElement(FinancialHealthSection, {
-        income: 1000,
-        savingsRate: 20,
-        fixedExpenses: [{ id: 'f1', name: 'Alquiler', amount: 900, category: 'housing', isPaid: false }],
-        variableExpenses: [],
-        categories: DEFAULT_CATEGORIES,
-        currency: 'USD',
-        daysInMonth: 30,
-        exactWeeks: 30 / 7,
-        language: 'es',
-        collapsible: false,
-        year: 2026,
-        month: 9,
-      })
+  test('8. Ingresos Extras suma dinero al frasco de su fecha en vez de restar y eleva el disponible', () => {
+    // Octubre 2026 (31 días, 3 extras al final => Semana 1 días 1..7, base 70.000/sem)
+    const calc = calculateFiveJars(
+      2026,
+      9,
+      310000,
+      'remaining',
+      [{ id: 'v1', description: 'Super', amount: 20000, category: 'food', date: '2026-10-03' }],
+      'end',
+      undefined,
+      undefined,
+      [{ id: 'ei1', description: 'Venta usada', amount: 15000, category: 'other', date: '2026-10-04' }]
     );
-    assert.ok(deficitHtml.includes('data-testid="budget-deficit-alert"'));
-    assert.ok(deficitHtml.includes('Déficit presupuestario'));
 
-    const balancedHtml = renderToStaticMarkup(
-      React.createElement(FinancialHealthSection, {
-        income: 1000,
-        savingsRate: 20,
-        fixedExpenses: [{ id: 'f1', name: 'Alquiler', amount: 500, category: 'housing', isPaid: false }],
-        variableExpenses: [],
-        categories: DEFAULT_CATEGORIES,
-        currency: 'USD',
-        daysInMonth: 30,
-        exactWeeks: 30 / 7,
-        language: 'es',
-        collapsible: false,
-        year: 2026,
-        month: 9,
-      })
-    );
-    assert.equal(balancedHtml.includes('data-testid="budget-deficit-alert"'), false);
+    const week1Jar = calc.jars.find(j => j.number === 2)!;
+    assert.equal(week1Jar.extraIncome, 15000);
+    assert.equal(week1Jar.amount, 85000); // 70.000 base + 15.000 extra
+    assert.equal(week1Jar.spent, 20000);
+    assert.equal(week1Jar.remaining, 65000); // 85.000 - 20.000
+    assert.equal(calc.totalExtraIncome, 15000);
+    const totalAssigned = calc.jars.reduce((sum, j) => sum + j.amount, 0);
+    assert.equal(totalAssigned, 325000);
   });
 
-  test('9. Simulador reinicia sliders al cambiar mes/año y App pasa year/month en ambas vistas', () => {
-    const healthSource = readFileSync(join(process.cwd(), 'src/components/FinancialHealthSection.tsx'), 'utf8');
+  test('9. Diagnóstico de Salud Financiera fue eliminado y App monta ExtraIncomesSection con year/month en ambas vistas', () => {
     const appSource = readFileSync(join(process.cwd(), 'src/App.tsx'), 'utf8');
-
-    assert.match(healthSource, /\[\s*currency\s*,\s*year\s*,\s*month\s*\]/);
-    const healthMounts = appSource.match(/<FinancialHealthSection[\s\S]*?\/>/g) || [];
-    assert.equal(healthMounts.length, 2);
-    for (const mount of healthMounts) {
-      assert.ok(mount.includes('year={year}'), 'Mount de FinancialHealthSection debe recibir year={year}');
-      assert.ok(mount.includes('month={month}'), 'Mount de FinancialHealthSection debe recibir month={month}');
+    assert.equal(appSource.includes('FinancialHealthSection'), false);
+    const extraMounts = appSource.match(/<ExtraIncomesSection[\s\S]*?\/>/g) || [];
+    assert.equal(extraMounts.length, 2);
+    for (const mount of extraMounts) {
+      assert.ok(mount.includes('year={year}'), 'Mount de ExtraIncomesSection debe recibir year={year}');
+      assert.ok(mount.includes('month={month}'), 'Mount de ExtraIncomesSection debe recibir month={month}');
     }
   });
 
@@ -366,20 +309,41 @@ describe('NITA — Auditoría Severidad Menor: Soluciones y Verificación', () =
     );
     assert.ok(dailyAddHtml.includes('Mascotas (Personalizada)'));
 
-    // Verifica que tanto modal de agregar como de editar en ambos componentes incluyan (${t.customCategoryTag})
+    const extraAddHtml = renderToStaticMarkup(
+      React.createElement(ExtraIncomesSection, {
+        extraIncomes: [],
+        categories: customCategories,
+        currency: 'ARS',
+        month: 9,
+        year: 2026,
+        daysInMonth: 31,
+        language: 'es',
+        onAddExtraIncome: noop,
+        onDeleteExtraIncome: noop,
+        onUpdateExtraIncome: noop,
+        onAddCategory: noop,
+        onUpdateCategoryColor: noop,
+        onDeleteCategory: noop,
+        initialAddModalOpen: true,
+      })
+    );
+    assert.ok(extraAddHtml.includes('Mascotas (Personalizada)'));
+
+    // Verifica que tanto modal de agregar como de editar en los 3 componentes incluyan (${t.customCategoryTag})
     const fixedSource = readFileSync(join(process.cwd(), 'src/components/FixedExpensesSection.tsx'), 'utf8');
     const dailySource = readFileSync(join(process.cwd(), 'src/components/DailyExpensesSection.tsx'), 'utf8');
+    const extraSource = readFileSync(join(process.cwd(), 'src/components/ExtraIncomesSection.tsx'), 'utf8');
     const customTagPattern = /\$\{t\.customCategoryTag\}/g;
     assert.equal((fixedSource.match(customTagPattern) || []).length, 2);
     assert.equal((dailySource.match(customTagPattern) || []).length, 2);
+    assert.equal((extraSource.match(customTagPattern) || []).length, 2);
 
     // Paridad exacta de claves en los 7 idiomas
     const esKeys = Object.keys(TRANSLATION_MAP.es).sort();
     for (const [lang, dict] of Object.entries(TRANSLATION_MAP)) {
       assert.deepEqual(Object.keys(dict).sort(), esKeys, `Paridad de claves rota para idioma ${lang}`);
-      assert.ok(dict.budgetDeficitTitle.includes('{amount}'));
-      assert.ok(dict.budgetDeficitDesc.includes('{amount}'));
-      assert.ok(dict.budgetDeficitShort.includes('{amount}'));
+      assert.ok(dict.extraIncomesTitle.length > 0);
+      assert.ok(dict.tabExtraIncomes.length > 0);
     }
   });
 });

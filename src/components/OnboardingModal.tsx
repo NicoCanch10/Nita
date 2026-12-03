@@ -25,8 +25,7 @@ import {
   ArrowDown,
   Lightbulb,
   PiggyBank,
-  PieChart,
-  Calculator,
+  TrendingUp,
 } from 'lucide-react';
 import { JarIcon } from './JarIcon';
 import { getTranslations } from '../utils/languages';
@@ -443,27 +442,28 @@ const STEPS: StepInfo[] = [
   },
   {
     id: 6,
-    tabLabel: '6. Diagnóstico y Simulador',
-    icon: PieChart,
-    title: 'Evaluá tu mes y simulá escenarios',
-    description: 'Revisá el equilibrio 50/30/20 de tu presupuesto, la composición de tu dinero y probá cambios sin modificar tus datos reales.',
+    tabLabel: '6. Ingresos Extras',
+    icon: TrendingUp,
+    title: 'Sumá dinero extra directamente a tus frascos',
+    description: 'Cargá cobros adicionales, reintegros o ingresos eventuales para sumar dinero al frasco de su fecha.',
     highlights: [
       {
-        title: 'Tres pilares y regla 50 / 30 / 20',
-        desc: 'Compará qué porcentaje de tu ingreso va a Gastos Fijos (ideal ≤ 50%), cuánto queda para Variables (~30%) y tu objetivo de Ahorro.',
-        icon: PieChart,
+        title: 'Cargá descripción, monto, categoría y fecha',
+        desc: 'Tocá «CARGAR +» en Ingresos Extras, completá los datos y elegí el día en el calendario del mes.',
+        icon: TrendingUp,
       },
       {
-        title: 'Gráfico de composición de tu dinero',
-        desc: 'Visualizá en un gráfico de torta interactivo cómo se reparte tu ingreso entre fijos, variables y ahorro. Pasá el cursor para resaltar cada parte.',
-        icon: ShieldCheck,
+        title: 'Suma directa al frasco correspondiente',
+        desc: 'A diferencia de los gastos diarios que restan, cada ingreso extra suma su monto al presupuesto y disponible del frasco de esa fecha.',
+        icon: Check,
       },
       {
-        title: 'Simulador «¿Qué pasa si...?»',
-        desc: 'Mové las barras para simular un recorte de gastos fijos o un ingreso extra y ver al instante tu nuevo presupuesto y ganancia diaria, sin alterar tu mes real.',
-        icon: Calculator,
+        title: 'Buscá, filtrá y organizá por categoría',
+        desc: 'Filtrá por categoría o buscá por concepto en tu listado mensual, y editá o creá categorías personalizadas cuando quieras.',
+        icon: Calendar,
       },
     ],
+    tip: 'Cada ingreso extra suma dinero directamente al frasco de la fecha elegida sin modificar tu ingreso neto inicial.',
   },
   {
     id: 7,
@@ -605,27 +605,28 @@ const STEPS_EN: StepInfo[] = [
   },
   {
     id: 6,
-    tabLabel: '6. Diagnosis & Simulator',
-    icon: PieChart,
-    title: 'Review your month and simulate scenarios',
-    description: 'Check your 50/30/20 balance, money composition pie chart, and test what-if changes without altering your real data.',
+    tabLabel: '6. Extra Income',
+    icon: TrendingUp,
+    title: 'Add extra money directly to your jars',
+    description: 'Log bonuses, refunds, or extra earnings so they add money directly to the jar for that date.',
     highlights: [
       {
-        title: 'Three pillars & 50 / 30 / 20 rule',
-        desc: 'Compare the share of income going to Fixed Expenses (ideal ≤ 50%), Variable budget (~30%), and your Savings target.',
-        icon: PieChart,
+        title: 'Add date, amount, and category',
+        desc: 'Tap “ADD +” in Extra Income, enter description, amount, category, and pick the date in the current month calendar.',
+        icon: TrendingUp,
       },
       {
-        title: 'Money composition pie chart',
-        desc: 'See how your income splits across fixed, variable, and savings in an interactive pie chart. Hover any slice or row to highlight it.',
-        icon: ShieldCheck,
+        title: 'Adds directly to the matching jar',
+        desc: 'Unlike daily expenses that subtract, each extra income adds its amount to the budget and available balance of that date’s jar.',
+        icon: Check,
       },
       {
-        title: '“What if...” Simulator',
-        desc: 'Slide the controls to test cutting fixed expenses or adding extra income and instantly see your new budget and daily gain.',
-        icon: Calculator,
+        title: 'Search, filter, and organize by category',
+        desc: 'Filter by category or search entries in the monthly list, and manage custom categories anytime.',
+        icon: Calendar,
       },
     ],
+    tip: 'Each extra income adds money directly to the matching date’s jar without changing your base net income.',
   },
   {
     id: 7,
@@ -767,27 +768,28 @@ const STEPS_CA: StepInfo[] = [
   },
   {
     id: 6,
-    tabLabel: '6. Diagnòstic i Simulador',
-    icon: PieChart,
-    title: 'Avalua el mes i simula escenaris',
-    description: 'Consulta l’equilibri 50/30/20 del pressupost, la composició dels teus diners i prova canvis sense modificar les dades reals.',
+    tabLabel: '6. Ingressos Extres',
+    icon: TrendingUp,
+    title: 'Suma diners extra directament als teus pots',
+    description: 'Registra cobraments addicionals, reemborsaments o ingressos eventuals per sumar diners al pot de la seva data.',
     highlights: [
       {
-        title: 'Tres pilars i regla 50 / 30 / 20',
-        desc: 'Compara quin percentatge va a Despeses Fixes (ideal ≤ 50%), quant queda per a Variables (~30%) i el teu objectiu d’Estalvi.',
-        icon: PieChart,
+        title: 'Afegir data, import i categoria',
+        desc: 'Toca «AFEGIR +» a Ingressos Extres, completa descripció, import, categoria i tria la data al calendari del mes.',
+        icon: TrendingUp,
       },
       {
-        title: 'Gràfic de composició dels diners',
-        desc: 'Visualitza en un gràfic de pastís interactiu com es reparteix el teu ingrés entre fixes, variables i estalvi.',
-        icon: ShieldCheck,
+        title: 'Suma directa al pot corresponent',
+        desc: 'A diferència de les despeses diàries que resten, cada ingrés extra suma el seu import al pressupost i disponible d’aquell pot.',
+        icon: Check,
       },
       {
-        title: 'Simulador «Què passa si...?»',
-        desc: 'Mou els controls per simular una reducció de despeses fixes o un ingrés extra i veure a l’instant el guany diari estimat.',
-        icon: Calculator,
+        title: 'Cerca, filtra i organitza per categoria',
+        desc: 'Filtra per categoria o cerca moviments al llistat del mes i gestiona categories personalitzades.',
+        icon: Calendar,
       },
     ],
+    tip: 'Cada ingrés extra suma diners al pot de la data escollida sense alterar el teu ingrés net inicial.',
   },
   {
     id: 7,
@@ -929,27 +931,28 @@ const STEPS_PT: StepInfo[] = [
   },
   {
     id: 6,
-    tabLabel: '6. Diagnóstico e Simulador',
-    icon: PieChart,
-    title: 'Avalie seu mês e simule cenários',
-    description: 'Confira o equilíbrio 50/30/20, a composição do seu dinheiro e teste mudanças sem alterar seus dados reais.',
+    tabLabel: '6. Renda Extra',
+    icon: TrendingUp,
+    title: 'Some dinheiro extra direto nos seus potes',
+    description: 'Registre ganhos extras, reembolsos ou bônus para somar saldo diretamente ao pote daquela data.',
     highlights: [
       {
-        title: 'Três pilares e regra 50 / 30 / 20',
-        desc: 'Compare a fatia da renda destinada a Gastos Fixos (ideal ≤ 50%), o saldo para Variáveis (~30%) e sua meta de Poupança.',
-        icon: PieChart,
+        title: 'Informar data, valor e categoria',
+        desc: 'Toque em «ADICIONAR +» em Renda Extra, preencha descrição, valor, categoria e escolha a data no calendário.',
+        icon: TrendingUp,
       },
       {
-        title: 'Gráfico de composição do dinheiro',
-        desc: 'Veja em um gráfico de pizza interativo como sua renda se divide entre fixos, variáveis e poupança.',
-        icon: ShieldCheck,
+        title: 'Soma direta no pote correspondente',
+        desc: 'Ao contrário dos gastos diários que subtraem, cada renda extra soma seu valor ao orçamento e disponível daquele pote.',
+        icon: Check,
       },
       {
-        title: 'Simulador «E se...?»',
-        desc: 'Mova os controles para simular corte de gastos fixos ou renda extra e confira na hora seu novo orçamento e ganho diário.',
-        icon: Calculator,
+        title: 'Pesquise, filtre e organize por categoria',
+        desc: 'Filtre por categoria ou pesquise lançamentos na lista do mês e gerencie categorias personalizadas.',
+        icon: Calendar,
       },
     ],
+    tip: 'Cada renda extra soma saldo ao pote da data escolhida sem alterar sua renda líquida inicial.',
   },
   {
     id: 7,
@@ -1091,27 +1094,28 @@ const STEPS_FR: StepInfo[] = [
   },
   {
     id: 6,
-    tabLabel: '6. Diagnostic & Simulateur',
-    icon: PieChart,
-    title: 'Analysez votre mois et simulez',
-    description: 'Vérifiez l’équilibre 50/30/20, la répartition de votre budget et testez des scénarios sans toucher à vos données réelles.',
+    tabLabel: '6. Revenus Extras',
+    icon: TrendingUp,
+    title: 'Ajoutez de l’argent en plus à vos bocaux',
+    description: 'Enregistrez primes, remboursements ou revenus ponctuels pour augmenter directement le bocal de la date choisie.',
     highlights: [
       {
-        title: 'Trois piliers et règle 50 / 30 / 20',
-        desc: 'Comparez la part dédiée aux Dépenses Fixes (idéal ≤ 50 %), aux Dépenses Variables (~30 %) et à votre Épargne.',
-        icon: PieChart,
+        title: 'Indiquez date, montant et catégorie',
+        desc: 'Appuyez sur « AJOUTER + » dans Revenus Extras, saisissez description, montant, catégorie et choisissez le jour.',
+        icon: TrendingUp,
       },
       {
-        title: 'Graphique de composition du budget',
-        desc: 'Visualisez dans un diagramme circulaire interactif la part des dépenses fixes, variables et de l’épargne.',
-        icon: ShieldCheck,
+        title: 'Ajout direct au bocal correspondant',
+        desc: 'Contrairement aux dépenses qui déduisent, chaque revenu extra s’ajoute au budget et au disponible du bocal de cette date.',
+        icon: Check,
       },
       {
-        title: 'Simulateur « Et si... ? »',
-        desc: 'Simulez une baisse de charges fixes ou un revenu supplémentaire pour voir instantanément votre gain quotidien.',
-        icon: Calculator,
+        title: 'Recherche, filtre et catégories',
+        desc: 'Filtrez par catégorie ou recherchez dans votre liste mensuelle et gérez vos catégories personnalisées.',
+        icon: Calendar,
       },
     ],
+    tip: 'Chaque revenu extra augmente le bocal de la date choisie sans modifier votre revenu net de départ.',
   },
   {
     id: 7,
@@ -1253,27 +1257,28 @@ const STEPS_IT: StepInfo[] = [
   },
   {
     id: 6,
-    tabLabel: '6. Diagnosi e Simulatore',
-    icon: PieChart,
-    title: 'Analizza il mese e simula scenari',
-    description: 'Controlla l’equilibrio 50/30/20, la composizione del tuo denaro e prova cambiamenti senza modificare i dati reali.',
+    tabLabel: '6. Entrate Extra',
+    icon: TrendingUp,
+    title: 'Aggiungi denaro extra ai tuoi barattoli',
+    description: 'Registra bonus, rimborsi o entrate aggiuntive per sommare saldo direttamente al barattolo di quella data.',
     highlights: [
       {
-        title: 'Tre pilastri e regola 50 / 30 / 20',
-        desc: 'Confronta la quota destinata alle Spese Fisse (ideale ≤ 50%), alle Spese Variabili (~30%) e al tuo Risparmio.',
-        icon: PieChart,
+        title: 'Inserisci data, importo e categoria',
+        desc: 'Tocca «AGGIUNGI +» in Entrate Extra, compila descrizione, importo, categoria e scegli la data nel calendario.',
+        icon: TrendingUp,
       },
       {
-        title: 'Grafico di composizione del denaro',
-        desc: 'Osserva in un grafico a torta interattivo come si suddivide il reddito tra spese fisse, variabili e risparmio.',
-        icon: ShieldCheck,
+        title: 'Somma diretta al barattolo della data',
+        desc: 'A differenza delle spese che sottraggono, ogni entrata extra aggiunge il proprio importo al budget e al disponibile.',
+        icon: Check,
       },
       {
-        title: 'Simulatore «Cosa succede se...?»',
-        desc: 'Muovi i cursori per simulare un taglio alle spese fisse o un’entrata extra e vedere subito il guadagno giornaliero.',
-        icon: Calculator,
+        title: 'Cerca, filtra e organizza per categoria',
+        desc: 'Filtra per categoria o cerca nell’elenco del mese e gestisci le categorie personalizzate.',
+        icon: Calendar,
       },
     ],
+    tip: 'Ogni entrata extra aumenta il barattolo della data scelta senza alterare il reddito netto iniziale.',
   },
   {
     id: 7,
@@ -1415,27 +1420,28 @@ const STEPS_DE: StepInfo[] = [
   },
   {
     id: 6,
-    tabLabel: '6. Diagnose & Simulator',
-    icon: PieChart,
-    title: 'Monat prüfen & Szenarien simulieren',
-    description: 'Prüfen Sie die 50/30/20-Balance, Ihr Tortendiagramm zur Geldverteilung und testen Sie Szenarien ohne Ihre echten Daten zu ändern.',
+    tabLabel: '6. Zusatzeinnahmen',
+    icon: TrendingUp,
+    title: 'Zusätzliches Geld direkt zu Gläsern addieren',
+    description: 'Erfassen Sie Boni, Rückerstattungen oder Nebeneinkünfte, um das Glas des gewählten Datums direkt zu erhöhen.',
     highlights: [
       {
-        title: 'Drei Säulen & 50 / 30 / 20-Regel',
-        desc: 'Vergleichen Sie den Anteil Ihrer Fixkosten (ideal ≤ 50 %), Ihres variablen Budgets (~30 %) und Ihres Sparziels.',
-        icon: PieChart,
+        title: 'Datum, Betrag und Kategorie wählen',
+        desc: 'Tippen Sie bei Zusatzeinnahmen auf „HINZUFÜGEN +“ und tragen Sie Beschreibung, Betrag, Kategorie und Datum ein.',
+        icon: TrendingUp,
       },
       {
-        title: 'Tortendiagramm zur Zusammensetzung',
-        desc: 'Sehen Sie in einem interaktiven Kreisdiagramm, wie sich Ihr Einkommen auf Fixkosten, Variable und Sparen aufteilt.',
-        icon: ShieldCheck,
+        title: 'Direkte Gutschrift im passenden Glas',
+        desc: 'Im Gegensatz zu Ausgaben erhöht jede Zusatzeinnahme direkt Budget und verfügbares Guthaben dieses Zeitraums.',
+        icon: Check,
       },
       {
-        title: '„Was wäre wenn…“-Simulator',
-        desc: 'Simulieren Sie geringere Fixkosten oder Zusatzeinkommen und sehen Sie sofort den neuen Tagesgewinn.',
-        icon: Calculator,
+        title: 'Suchen, filtern & Kategorien verwalten',
+        desc: 'Filtern Sie nach Kategorie, durchsuchen Sie die Monatsliste und legen Sie eigene Kategorien an.',
+        icon: Calendar,
       },
     ],
+    tip: 'Jede Zusatzeinnahme erhöht das Glas des gewählten Datums, ohne Ihr Grundnettoeinkommen zu verändern.',
   },
   {
     id: 7,
@@ -1470,8 +1476,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [demoSavingsRate, setDemoSavingsRate] = useState<number>(20);
   const [demoExpensePaid, setDemoExpensePaid] = useState(false);
   const [demoExtraPos, setDemoExtraPos] = useState<'start' | 'end'>('start');
-  const [demoSimCut, setDemoSimCut] = useState<number>(30000);
-  const [demoSimBoost, setDemoSimBoost] = useState<number>(0);
+  const [demoExtraBoost, setDemoExtraBoost] = useState<number>(20000);
 
   // Transición suave compatible con Tailwind estándar al cambiar de paso
   const prevStepRef = useRef(0);
@@ -1492,8 +1497,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       setDemoSavingsRate(20);
       setDemoExpensePaid(false);
       setDemoExtraPos('start');
-      setDemoSimCut(30000);
-      setDemoSimBoost(0);
+      setDemoExtraBoost(20000);
     }
   }, [isOpen]);
 
@@ -2174,112 +2178,77 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
             )}
 
             {currentStep.id === 6 && (() => {
-              const simIncome = 1000000 + demoSimBoost;
-              const simFixed = Math.max(0, 250000 - demoSimCut);
-              const simSavings = (simIncome * 20) / 100;
-              const simVariable = Math.max(0, simIncome - simFixed - simSavings);
-              const simFixedPct = Math.round((simFixed / simIncome) * 1000) / 10;
-              const simSavingsPct = Math.round((simSavings / simIncome) * 1000) / 10;
-              const simVariablePct = Math.max(0, Math.round((100 - simFixedPct - simSavingsPct) * 10) / 10);
-              const baseVariable = 550000;
-              const dailyGain = (simVariable - baseVariable) / 30;
+              const baseJarAvailable = 45000;
+              const boostedJarAvailable = baseJarAvailable + demoExtraBoost;
               return (
                 <div className="rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <div className="p-1.5 rounded-lg bg-purple-100/80 dark:bg-purple-950/60 text-purple-700 dark:text-purple-400">
-                        <Calculator className="w-4 h-4" />
+                      <div className="p-1.5 rounded-lg bg-teal-100/80 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400">
+                        <TrendingUp className="w-4 h-4" />
                       </div>
                       <span className="text-xs font-black text-slate-900 dark:text-white">
-                        {t.simulatorTitle}
+                        {t.extraIncomesTitle}
                       </span>
                     </div>
-                    {dailyGain > 0 && (
-                      <span className="text-[11px] font-black text-emerald-700 dark:text-emerald-400 tabular-nums">
-                        +{formatDemoMoney(dailyGain)}/{t.perDay}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1">
+                      {[0, 20000, 50000].map((val) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => setDemoExtraBoost(val)}
+                          className={`py-1 px-2 rounded-lg text-[10px] font-bold tabular-nums transition-colors cursor-pointer ${
+                            demoExtraBoost === val
+                              ? 'bg-teal-600 text-white'
+                              : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                          }`}
+                        >
+                          {val === 0 ? '$ 0' : `+${formatDemoMoney(val)}`}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
-                  {/* Controles interactivos ilustrativos */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-1.5">
-                      <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 block truncate">
-                        {t.simulateFixedCut}
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+                    <div className="flex-1 rounded-xl bg-white dark:bg-slate-800 border border-teal-200 dark:border-teal-800/70 px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white block truncate">
+                          {t.extraIncomesTitle}
+                        </span>
+                        <span className="text-[11px] text-teal-700 dark:text-teal-400 block truncate">
+                          {t.extraIncomeShortLabel}
+                        </span>
+                      </div>
+                      <span className="text-xs font-black text-teal-700 dark:text-teal-400 tabular-nums shrink-0">
+                        +{formatDemoMoney(demoExtraBoost)}
                       </span>
-                      <div className="flex items-center gap-1">
-                        {[0, 30000, 60000].map((val) => (
-                          <button
-                            key={val}
-                            type="button"
-                            onClick={() => setDemoSimCut(val)}
-                            className={`flex-1 py-1 px-1.5 rounded-lg text-[10px] font-bold tabular-nums transition-colors cursor-pointer ${
-                              demoSimCut === val
-                                ? 'bg-blue-600 text-white'
-                                : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600'
-                            }`}
-                          >
-                            {val === 0 ? '$ 0' : `-${formatDemoMoney(val)}`}
-                          </button>
-                        ))}
+                    </div>
+
+                    <div className="flex items-center justify-center text-teal-600 dark:text-teal-400 shrink-0">
+                      <ArrowRight className="hidden sm:block w-4 h-4" />
+                      <ArrowDown className="sm:hidden w-4 h-4" />
+                    </div>
+
+                    <div className="flex-1 rounded-xl bg-teal-50/70 dark:bg-teal-950/35 border border-teal-300 dark:border-teal-700 px-3 py-2 space-y-1">
+                      <div className="flex items-center justify-between gap-1 text-[11px]">
+                        <span className="font-black text-teal-800 dark:text-teal-300">
+                          {t.jarWeekPrefix} 2 · {t.inProgress}
+                        </span>
+                        {demoExtraBoost > 0 && (
+                          <span className="text-slate-500 dark:text-slate-400 line-through tabular-nums">
+                            {formatDemoMoney(baseJarAvailable)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          {t.available}
+                        </span>
+                        <span className="text-sm font-black text-teal-700 dark:text-teal-300 tabular-nums">
+                          {formatDemoMoney(boostedJarAvailable)}
+                        </span>
                       </div>
                     </div>
-
-                    <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-1.5">
-                      <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 block truncate">
-                        {t.simulateIncomeBoost}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        {[0, 100000, 200000].map((val) => (
-                          <button
-                            key={val}
-                            type="button"
-                            onClick={() => setDemoSimBoost(val)}
-                            className={`flex-1 py-1 px-1.5 rounded-lg text-[10px] font-bold tabular-nums transition-colors cursor-pointer ${
-                              demoSimBoost === val
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600'
-                            }`}
-                          >
-                            {val === 0 ? '$ 0' : `+${formatDemoMoney(val)}`}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Distribución proyectada */}
-                  <div className="grid grid-cols-3 gap-1.5 text-center">
-                    <div className="p-2 rounded-xl bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/70 dark:border-blue-800/60">
-                      <span className="text-[10px] font-bold text-blue-700 dark:text-blue-400 block truncate">
-                        {t.simPillarFixed}
-                      </span>
-                      <span className="text-sm font-black text-blue-800 dark:text-blue-200 tabular-nums">
-                        {simFixedPct}%
-                      </span>
-                    </div>
-                    <div className="p-2 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-800/60">
-                      <span className="text-[10px] font-bold text-indigo-700 dark:text-indigo-400 block truncate">
-                        {t.simPillarVariable}
-                      </span>
-                      <span className="text-sm font-black text-indigo-800 dark:text-indigo-200 tabular-nums">
-                        {simVariablePct}%
-                      </span>
-                    </div>
-                    <div className="p-2 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-200/70 dark:border-emerald-800/60">
-                      <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 block truncate">
-                        {t.simPillarSavings}
-                      </span>
-                      <span className="text-sm font-black text-emerald-800 dark:text-emerald-200 tabular-nums">
-                        {simSavingsPct}%
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 flex overflow-hidden">
-                    <div style={{ width: `${simFixedPct}%` }} className="bg-blue-600 h-full transition-all duration-150" />
-                    <div style={{ width: `${simVariablePct}%` }} className="bg-indigo-500 h-full transition-all duration-150" />
-                    <div style={{ width: `${simSavingsPct}%` }} className="bg-emerald-500 h-full transition-all duration-150" />
                   </div>
                 </div>
               );

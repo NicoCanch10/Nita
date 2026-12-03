@@ -49,6 +49,14 @@ export interface VariableExpense {
   category: ExpenseCategory;
 }
 
+export interface ExtraIncome {
+  id: string;
+  date: string; // YYYY-MM-DD
+  description: string;
+  amount: number;
+  category: ExpenseCategory;
+}
+
 export type ExpenseCategory = string;
 
 export interface CategoryInfo {
@@ -94,8 +102,9 @@ export interface Frasco {
   endDay: number;
   daysCount: number;
   formulaDescription: string; // "(Ingreso / 31) × 3" o "(Ingreso - Frasco 1) / 4"
-  amount: number; // monto asignado exacto con centavos
+  amount: number; // monto asignado exacto con centavos (incluye ingresos extras)
   spent: number; // consumos registrados en este período
+  extraIncome?: number; // ingresos extras sumados en este período
   remaining: number; // amount - spent
   isExtraDaysJar: boolean;
   adjustment?: number; // Ajuste por redistribución (+ por exceso propio o - por redistribución)
@@ -112,8 +121,18 @@ export interface FiveJarsCalculation {
   jar1Amount: number; // (baseAmount / daysInMonth) * extraDays
   restAmount: number; // baseAmount - jar1Amount
   weeklyJarAmount: number; // restAmount / 4
+  totalExtraIncome?: number;
   jars: Frasco[];
 }
+
+export interface FirestoreTimestampLike {
+  seconds: number;
+  nanoseconds: number;
+  toDate?: () => Date;
+  toMillis?: () => number;
+}
+
+export type MonthTimestamp = string | FirestoreTimestampLike;
 
 export interface MonthData {
   income: number;
@@ -122,6 +141,7 @@ export interface MonthData {
   categories: CategoryInfo[];
   fixedExpenses: FixedExpense[];
   variableExpenses: VariableExpense[];
+  extraIncomes?: ExtraIncome[];
   jarAdjustments?: Record<number, number>; // Ajustes específicos por número de frasco (1..5)
   lastJarAdjustmentLog?: {
     date: string;
@@ -130,6 +150,7 @@ export interface MonthData {
     transferredToNextMonth?: boolean;
     nextMonthKey?: string;
   };
+  createdAt?: MonthTimestamp;
 }
 
 export interface BudgetState {

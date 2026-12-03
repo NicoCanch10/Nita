@@ -239,7 +239,7 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
     await assertFails(deleteDoc(userRef));
   });
 
-  test('7. Acceso legítimo a categorías globales (/users/{userId}/categories/global) -> PERMITIDO', async (t) => {
+  test('7. Acceso legítimo a categorías globales y de ingresos extras (/categories/global y /categories/extraIncomes) -> PERMITIDO', async (t) => {
     if (!isEmulatorAvailable || !testEnv) {
       t.skip('Emulador de Firestore no disponible en este entorno');
       return;
@@ -254,9 +254,23 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
       })
     );
     await assertSucceeds(getDoc(catsRef));
+
+    const extraCatsRef = doc(db, 'users', 'user_123', 'categories', 'extraIncomes');
+    await assertSucceeds(
+      setDoc(extraCatsRef, {
+        userId: 'user_123',
+        categories: [
+          { id: 'extra_interest', label: 'Intereses', color: '#0d9488' },
+          { id: 'extra_sale', label: 'Venta', color: '#0284c7' },
+          { id: 'extra_gift', label: 'Regalo', color: '#7c3aed' },
+        ],
+        updatedAt: new Date().toISOString(),
+      })
+    );
+    await assertSucceeds(getDoc(extraCatsRef));
   });
 
-  test('8. Creación de subcolección de categorías con ID no global (/categories/spam) -> DENEGADO', async (t) => {
+  test('8. Creación de subcolección de categorías con ID no autorizado (/categories/spam) -> DENEGADO', async (t) => {
     if (!isEmulatorAvailable || !testEnv) {
       t.skip('Emulador de Firestore no disponible en este entorno');
       return;
@@ -1310,6 +1324,89 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
           }).catch((e) => e)
         );
         assert.equal(res.classification, 'SECURITY_VALIDATION_DENIED', res.fullError);
+      }
+    });
+
+    test('36. Escritura completa de 2026-12 para cuenta Google con categorías custom, vencimientos, variables, extraIncomes y createdAt + rechazo de extraIncomes inválidos', async (t) => {
+      if (!isEmulatorAvailable || !testEnv) {
+        t.skip('Emulador de Firestore no disponible en este entorno');
+        return;
+      }
+      const uid = 'DQypCMwlYMczsZizFdvZILAHGaJ2';
+      const db = await setupAuthenticatedMonthContext(testEnv, 'google', uid);
+      const monthRef = doc(db, 'users', uid, 'months', '2026-12');
+      const createdAt = '2026-12-01T00:00:00.000Z';
+
+      const fullPayload = {
+        userId: uid,
+        monthKey: '2026-12',
+        year: 2026,
+        month: 11,
+        income: 850000,
+        savingsRate: 20,
+        extraDaysPosition: 'end',
+        categories: buildDiagnosticCategories(12).map((c, idx) =>
+          idx === 11 ? { ...c, isCustom: true, badgeBg: '#dcfce7', badgeText: '#166534' } : c
+        ),
+        fixedExpenses: buildDiagnosticFixedExpenses(12).map((f, idx) => ({
+          ...f,
+          dueDate: (idx % 28) + 1,
+          notes: `Nota fija ${idx + 1}`,
+        })),
+        variableExpenses: buildDiagnosticVariableExpenses(12).map((v) => ({
+          ...v,
+          date: String(v.date).replace('2026-10-', '2026-12-'),
+        })),
+        extraIncomes: Array.from({ length: 8 }, (_, idx) => ({
+          id: `ei_dec_${idx}`,
+          date: `2026-12-${String(idx + 1).padStart(2, '0')}`,
+          description: '',
+          amount: 5000 * (idx + 1),
+          category: 'extra_sale',
+        })),
+        jarAdjustments: { 1: 0, 2: 2500 },
+        lastJarAdjustmentLog: {
+          date: '2026-12-02T12:00:00.000Z',
+          exceededJarTitle: 'Semana 1',
+          diff: 2500,
+          transferredToNextMonth: false,
+        },
+        createdAt,
+        updatedAt: '2026-12-02T12:05:00.000Z',
+      };
+
+      const createRes = classifyRuleError(await setDoc(monthRef, fullPayload).catch((e) => e));
+      assert.equal(createRes.fullError, null, `Create 2026-12 debe permitirse sin límite CEL ni permiso denegado: ${createRes.fullError}`);
+
+      const updateRes = classifyRuleError(
+        await setDoc(monthRef, {
+          ...fullPayload,
+          income: 900000,
+          updatedAt: '2026-12-02T12:10:00.000Z',
+        }).catch((e) => e)
+      );
+      assert.equal(updateRes.fullError, null, `Update setDoc preservando createdAt debe permitirse: ${updateRes.fullError}`);
+
+      // Intentar escribir sin createdAt cuando ya existe en servidor debe seguir rechazándose
+      const dropCreatedAtPayload = { ...fullPayload } as Record<string, unknown>;
+      delete dropCreatedAtPayload.createdAt;
+      const dropRes = classifyRuleError(await setDoc(monthRef, dropCreatedAtPayload).catch((e) => e));
+      assert.equal(dropRes.classification, 'SECURITY_VALIDATION_DENIED', dropRes.fullError);
+
+      // ExtraIncomes maliciosos deben rechazarse
+      for (const badExtra of [
+        [{ id: 'ei_bad_1', date: '2026-12-01', description: '', amount: -10, category: 'extra_sale' }],
+        [{ id: 'ei_bad_2', date: '2026-13-45', description: '', amount: 100, category: 'extra_sale' }],
+        [{ id: 'ei_bad_3', date: '2026-12-01', description: '', amount: 100, category: 'extra_sale', extra: true }],
+      ]) {
+        const badRes = classifyRuleError(
+          await setDoc(monthRef, {
+            ...fullPayload,
+            extraIncomes: badExtra,
+            updatedAt: '2026-12-02T12:15:00.000Z',
+          }).catch((e) => e)
+        );
+        assert.equal(badRes.classification, 'SECURITY_VALIDATION_DENIED', badRes.fullError);
       }
     });
   });

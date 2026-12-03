@@ -189,6 +189,105 @@ export function getCategoryInfo(
   return base;
 }
 
+export const DEFAULT_EXTRA_INCOME_CATEGORIES: CategoryInfo[] = [
+  { id: 'extra_interest', label: 'Intereses', color: '#0d9488' },
+  { id: 'extra_sale', label: 'Venta', color: '#0284c7' },
+  { id: 'extra_gift', label: 'Regalo', color: '#7c3aed' },
+];
+
+export const EXTRA_INCOME_CATEGORIES: Record<string, CategoryInfo> =
+  DEFAULT_EXTRA_INCOME_CATEGORIES.reduce((acc, cat) => {
+    acc[cat.id] = cat;
+    return acc;
+  }, {} as Record<string, CategoryInfo>);
+
+export const DEFAULT_EXTRA_INCOME_CATEGORY_TRANSLATIONS: Record<string, Record<string, string>> = {
+  ca: {
+    extra_interest: 'Interessos',
+    extra_sale: 'Venda',
+    extra_gift: 'Regal',
+  },
+  en: {
+    extra_interest: 'Interest',
+    extra_sale: 'Sale',
+    extra_gift: 'Gift',
+  },
+  pt: {
+    extra_interest: 'Juros',
+    extra_sale: 'Venda',
+    extra_gift: 'Presente',
+  },
+  fr: {
+    extra_interest: 'Intérêts',
+    extra_sale: 'Vente',
+    extra_gift: 'Cadeau',
+  },
+  it: {
+    extra_interest: 'Interessi',
+    extra_sale: 'Vendita',
+    extra_gift: 'Regalo',
+  },
+  de: {
+    extra_interest: 'Zinsen',
+    extra_sale: 'Verkauf',
+    extra_gift: 'Geschenk',
+  },
+};
+
+export function normalizeDefaultExtraIncomeCategoryLabel(cat: CategoryInfo): CategoryInfo {
+  return cat;
+}
+
+export function getExtraIncomeCategoryInfo(
+  id: string,
+  customCategories?: CategoryInfo[],
+  language?: string
+): CategoryInfo {
+  const fallbackPool =
+    customCategories && customCategories.length > 0
+      ? customCategories
+      : DEFAULT_EXTRA_INCOME_CATEGORIES;
+  const fallbackCat =
+    fallbackPool.find((c) => c.id === 'extra_interest') ||
+    fallbackPool[0] ||
+    EXTRA_INCOME_CATEGORIES.extra_interest;
+
+  let base: CategoryInfo;
+  let resolvedId = id;
+  if (customCategories) {
+    const found = customCategories.find((c) => c.id === id);
+    if (found) {
+      base = found;
+    } else if (EXTRA_INCOME_CATEGORIES[id]) {
+      base = EXTRA_INCOME_CATEGORIES[id];
+    } else {
+      base = { ...fallbackCat, id };
+      resolvedId = fallbackCat.id;
+    }
+  } else if (EXTRA_INCOME_CATEGORIES[id]) {
+    base = EXTRA_INCOME_CATEGORIES[id];
+  } else {
+    base = { ...EXTRA_INCOME_CATEGORIES.extra_interest, id };
+    resolvedId = EXTRA_INCOME_CATEGORIES.extra_interest.id;
+  }
+
+  base = normalizeDefaultExtraIncomeCategoryLabel(base);
+
+  const defaultSpanishLabel = EXTRA_INCOME_CATEGORIES[resolvedId]?.label;
+  const isUneditedDefaultLabel =
+    Boolean(defaultSpanishLabel) && base.label.trim() === defaultSpanishLabel;
+  if (!base.isCustom && isUneditedDefaultLabel && language && language !== 'es') {
+    const langDict =
+      DEFAULT_EXTRA_INCOME_CATEGORY_TRANSLATIONS[language] ||
+      DEFAULT_EXTRA_INCOME_CATEGORY_TRANSLATIONS.en;
+    if (langDict && langDict[resolvedId]) {
+      return { ...base, label: langDict[resolvedId] };
+    }
+  }
+
+  return base;
+}
+
 export function formatCurrency(amount: number, currencyCode: CurrencyCode = 'ARS'): string {
   const config = CURRENCIES[currencyCode] || CURRENCIES.ARS;
   const safeAmount = typeof amount === 'number' && Number.isFinite(amount) ? amount : 0;

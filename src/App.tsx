@@ -7,6 +7,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { 
   FixedExpense, 
   VariableExpense, 
+  ExtraIncome,
   CurrencyCode, 
   CategoryInfo, 
   ExtraDaysPosition, 
@@ -33,8 +34,12 @@ import {
   createFreshMonthData, 
   loadGlobalCategories,
   saveGlobalCategories,
+  loadExtraIncomeCategories,
+  saveExtraIncomeCategories,
+  verifyExtraIncomeCategoriesPersisted,
   enqueuePendingMonth,
   enqueuePendingCategories,
+  enqueuePendingExtraIncomeCategories,
   enqueuePendingPreferences,
   removePendingMonthFromQueue,
   removePendingSyncItemIfMatch,
@@ -56,7 +61,7 @@ import { MetricCards } from './components/MetricCards';
 import { FiveJarsSection } from './components/FiveJarsSection';
 import { FixedExpensesSection } from './components/FixedExpensesSection';
 import { DailyExpensesSection } from './components/DailyExpensesSection';
-import { FinancialHealthSection } from './components/FinancialHealthSection';
+import { ExtraIncomesSection } from './components/ExtraIncomesSection';
 import { DueAlertBanner } from './components/DueAlertBanner';
 import { OnboardingModal } from './components/OnboardingModal';
 import { JarIcon } from './components/JarIcon';
@@ -78,11 +83,14 @@ import {
 import { 
   saveMonthToFirestoreSerialized,
   saveGlobalCategoriesToFirestore,
+  saveExtraIncomeCategoriesToFirestore,
   saveUserPreferencesToFirestore,
   fetchMonthsFromFirestore,
   fetchGlobalCategoriesFromFirestore,
+  fetchExtraIncomeCategoriesFromFirestore,
   subscribeToUserMonths,
   subscribeToGlobalCategories,
+  subscribeToExtraIncomeCategories,
   subscribeToUserProfile,
   processPendingSyncQueue,
   getPendingConflicts,
@@ -96,7 +104,7 @@ import {
   LayoutDashboard, 
   Receipt, 
   ShoppingBag, 
-  PieChart, 
+  TrendingUp, 
   Copy, 
   Info,
   Sparkles,
@@ -114,8 +122,10 @@ function MainApp() {
   const isFlushingRef = useRef(false);
   const pendingExpenseIdsRef = useRef<Set<string>>(new Set());
   const pendingFixedIdsRef = useRef<Set<string>>(new Set());
+  const pendingExtraIncomeIdsRef = useRef<Set<string>>(new Set());
   const deletedFixedIdsRef = useRef<Map<string, number>>(new Map());
   const deletedExpenseIdsRef = useRef<Map<string, number>>(new Map());
+  const deletedExtraIncomeIdsRef = useRef<Map<string, number>>(new Map());
   const modifiedFixedIdsRef = useRef<Map<string, number>>(new Map());
   const unresolvedConflictsRef = useRef<Record<string, MonthConflictInfo>>({});
   const [activeConflicts, setActiveConflicts] = useState<Record<string, MonthConflictInfo>>(() => {
@@ -223,9 +233,14 @@ function MainApp() {
   }, [confirmDialog]);
   const [currency, setCurrency] = useState<CurrencyCode>(initialData.currency);
   const [monthsData, setMonthsData] = useState<Record<string, MonthData>>(initialData.monthsData);
+  const [extraIncomeCategories, setExtraIncomeCategories] = useState<CategoryInfo[]>(() =>
+    loadExtraIncomeCategories(isGuestMode ? undefined : user?.uid, isGuestMode)
+  );
+  const extraIncomeCategoriesRef = useRef(extraIncomeCategories);
+  extraIncomeCategoriesRef.current = extraIncomeCategories;
 
   // Active view tab for focused navigation
-  type AppTab = 'all' | 'jars' | 'fixed' | 'daily' | 'health';
+  type AppTab = 'all' | 'jars' | 'fixed' | 'daily' | 'extraIncomes';
   const [activeTab, setActiveTab] = useState<AppTab>('all');
   const [tabScrollTrigger, setTabScrollTrigger] = useState(0);
   const pendingTabScrollRef = useRef(false);
@@ -597,11 +612,16 @@ function MainApp() {
           for (const [mKey, rData] of Object.entries(recoveredLocal)) {
             if (!rData) continue;
             if (pendingMonthKeys.has(mKey)) {
-              // Mes local con operaciones pendientes: preservar cambios locales en vuelo
-              finalMonths[mKey] =
+              // Mes local con operaciones pendientes: preservar cambios locales en vuelo y createdAt remoto si existe
+              const localCandidate =
                 hasInSessionLocalMutations && latestMonthsDataRef.current[mKey]
                   ? latestMonthsDataRef.current[mKey]
                   : pendingMonthMap.get(mKey) || rData;
+              const remoteCreatedAt = remoteMonths[mKey]?.createdAt;
+              finalMonths[mKey] =
+                remoteCreatedAt && !localCandidate.createdAt
+                  ? { ...localCandidate, createdAt: remoteCreatedAt }
+                  : localCandidate;
             } else if (!finalMonths[mKey] && hasRealUserContent(rData)) {
               // Mes local que realmente NO existe en Firestore: debe sincronizarse
               finalMonths[mKey] = rData;
@@ -632,13 +652,17 @@ function MainApp() {
                   }
                 }
               } else if (hasRealUserContent(localMonth) && !areMonthDataEqual(localMonth, remoteMonth)) {
+                const preservedLocal =
+                  remoteMonth.createdAt && !localMonth.createdAt
+                    ? { ...localMonth, createdAt: remoteMonth.createdAt }
+                    : localMonth;
                 nextConflicts[mKey] = {
-                  local: localMonth,
+                  local: preservedLocal,
                   remote: remoteMonth,
                   reason: 'orphan_local_divergence',
                   detectedAt: new Date().toISOString(),
                 };
-                finalMonths[mKey] = localMonth;
+                finalMonths[mKey] = preservedLocal;
               }
             }
           }
@@ -709,7 +733,9 @@ function MainApp() {
             deletedExpenseIdsRef.current,
             deletedFixedIdsRef.current,
             modifiedFixedIdsRef.current,
-            user.uid
+            user.uid,
+            pendingExtraIncomeIdsRef.current,
+            deletedExtraIncomeIdsRef.current
           );
 
           // Procesar y conservar updatedConflicts; guardar en localStorage ANTES de actualizar refs/estado activo
@@ -799,6 +825,42 @@ function MainApp() {
       }
     );
 
+    // 2b. Suscripción en tiempo real a /users/{userId}/categories/extraIncomes
+    const unsubExtraIncomeCategories = subscribeToExtraIncomeCategories(
+      user.uid,
+      (remoteCats, fromCache) => {
+        if (!isMounted) return;
+        if (!isCloudSyncReadyRef.current) return;
+        if (fromCache) return;
+
+        const queue = getPendingSyncQueue(user.uid);
+        const hasPendingExtraCats = queue.some(item => item.type === 'extraIncomeCategories');
+        if (hasPendingExtraCats) {
+          return;
+        }
+
+        const written = saveExtraIncomeCategories(remoteCats, user.uid, false);
+        const verified = written && verifyExtraIncomeCategoriesPersisted(remoteCats, user.uid, false);
+        if (verified) {
+          persistenceControllerRef.current.setCategoryPersistenceFailure(false);
+          extraIncomeCategoriesRef.current = remoteCats;
+          setExtraIncomeCategories(remoteCats);
+          setSyncStatus(canDeclareSyncedHelperRef.current() ? 'synced' : 'error');
+        } else {
+          persistenceControllerRef.current.setCategoryPersistenceFailure(true);
+          setSyncStatus('error');
+        }
+      },
+      (error) => {
+        if (!isMounted) return;
+        console.warn('[Firestore Error en categorías de ingresos extras]:', error);
+        const code = ((error as { code?: string })?.code || '').toLowerCase();
+        if (code.includes('unauthenticated') || code.includes('permission-denied')) {
+          void verifySessionStatus();
+        }
+      }
+    );
+
     // 3. Suscripción en tiempo real al documento de perfil /users/{userId} (moneda, idioma)
     const unsubProfile = subscribeToUserProfile(
       user.uid,
@@ -837,6 +899,7 @@ function MainApp() {
       isMounted = false;
       unsubMonths();
       unsubCategories();
+      unsubExtraIncomeCategories();
       unsubProfile();
     };
   }, [user?.uid, isOnline, isOfflineSession, isFirebaseAuthActive]);
@@ -877,6 +940,9 @@ function MainApp() {
       setCurrency(stored.currency);
       currencyRef.current = stored.currency;
     }
+    const loadedExtraCats = loadExtraIncomeCategories(isGuestMode ? undefined : effectiveUid, isGuestMode);
+    extraIncomeCategoriesRef.current = loadedExtraCats;
+    setExtraIncomeCategories(loadedExtraCats);
     const storedConflicts = effectiveUid ? getPendingConflicts(effectiveUid) : {};
     unresolvedConflictsRef.current = storedConflicts;
     setActiveConflicts(storedConflicts);
@@ -967,9 +1033,10 @@ function MainApp() {
       let remotePullFailed = false;
       if (!hasErrors && !catUploadError && queueRes.remainingCount === 0) {
         try {
-          const [remoteMonths, remoteCategories] = await Promise.all([
+          const [remoteMonths, remoteCategories, remoteExtraCategories] = await Promise.all([
             fetchMonthsFromFirestore(user.uid),
             fetchGlobalCategoriesFromFirestore(user.uid),
+            fetchExtraIncomeCategoriesFromFirestore(user.uid),
           ]);
           if (Object.keys(remoteMonths).length > 0) {
             const { updatedMonths, updatedConflicts } = processRemoteMonthsSnapshot(
@@ -981,7 +1048,9 @@ function MainApp() {
               deletedExpenseIdsRef.current,
               deletedFixedIdsRef.current,
               modifiedFixedIdsRef.current,
-              user.uid
+              user.uid,
+              pendingExtraIncomeIdsRef.current,
+              deletedExtraIncomeIdsRef.current
             );
             const postInitRes = applyPostInitMonthsPersistence<MonthConflictInfo>({
               controller: persistenceControllerRef.current,
@@ -1034,6 +1103,32 @@ function MainApp() {
               } catch (catErr) {
                 console.warn('[Sync] Advertencia al inicializar categorías remotas:', catErr);
                 enqueuePendingCategories(user.uid, currentGlobal);
+                catUploadError = true;
+              }
+            }
+          }
+
+          if (!remotePullFailed) {
+            const currentExtraLocal = loadExtraIncomeCategories(user.uid, isGuestMode);
+            if (remoteExtraCategories !== null) {
+              if (!areCategoryListsEqual(remoteExtraCategories, currentExtraLocal)) {
+                const written = saveExtraIncomeCategories(remoteExtraCategories, user.uid, false);
+                const verified = written && verifyExtraIncomeCategoriesPersisted(remoteExtraCategories, user.uid, false);
+                if (!verified) {
+                  persistenceControllerRef.current.setCategoryPersistenceFailure(true);
+                  remotePullFailed = true;
+                } else {
+                  persistenceControllerRef.current.setCategoryPersistenceFailure(false);
+                  extraIncomeCategoriesRef.current = remoteExtraCategories;
+                  setExtraIncomeCategories(remoteExtraCategories);
+                }
+              }
+            } else if (currentExtraLocal && currentExtraLocal.length > 0) {
+              try {
+                await saveExtraIncomeCategoriesToFirestore(user.uid, currentExtraLocal);
+              } catch (extraCatErr) {
+                console.warn('[Sync] Advertencia al inicializar categorías de ingresos extras remotas:', extraCatErr);
+                enqueuePendingExtraIncomeCategories(user.uid, currentExtraLocal);
                 catUploadError = true;
               }
             }
@@ -1360,6 +1455,9 @@ function MainApp() {
       for (const k of Array.from(deletedExpenseIdsRef.current.keys())) {
         if (k.startsWith(scopedPrefix)) deletedExpenseIdsRef.current.delete(k);
       }
+      for (const k of Array.from(deletedExtraIncomeIdsRef.current.keys())) {
+        if (k.startsWith(scopedPrefix)) deletedExtraIncomeIdsRef.current.delete(k);
+      }
       (conflict.local?.fixedExpenses || []).forEach(f => {
         if (f?.id) {
           pendingFixedIdsRef.current.delete(f.id);
@@ -1371,6 +1469,12 @@ function MainApp() {
         if (v?.id) {
           pendingExpenseIdsRef.current.delete(v.id);
           deletedExpenseIdsRef.current.delete(v.id);
+        }
+      });
+      (conflict.local?.extraIncomes || []).forEach(ei => {
+        if (ei?.id) {
+          pendingExtraIncomeIdsRef.current.delete(ei.id);
+          deletedExtraIncomeIdsRef.current.delete(ei.id);
         }
       });
 
@@ -1399,8 +1503,12 @@ function MainApp() {
   const handleResolveConflictWithLocal = async (monthKey: string) => {
     if (!user) return;
     const conflict = unresolvedConflictsRef.current[monthKey] || activeConflicts[monthKey];
-    const localMonth = latestMonthsDataRef.current[monthKey] || conflict?.local;
-    if (!localMonth) return;
+    const baseLocalMonth = latestMonthsDataRef.current[monthKey] || conflict?.local;
+    if (!baseLocalMonth) return;
+    const localMonth =
+      conflict?.remote?.createdAt && !baseLocalMonth.createdAt
+        ? { ...baseLocalMonth, createdAt: conflict.remote.createdAt }
+        : baseLocalMonth;
 
     setResolvingConflictMonthKey(monthKey);
     setConflictResolveError(null);
@@ -1485,6 +1593,7 @@ function MainApp() {
   const categories = activeMonthData.categories;
   const fixedExpenses = activeMonthData.fixedExpenses;
   const variableExpenses = activeMonthData.variableExpenses;
+  const extraIncomes = activeMonthData.extraIncomes || [];
 
   // Exact calendar calculations
   const daysInMonth = useMemo(() => getDaysInMonth(year, month), [year, month]);
@@ -1553,9 +1662,10 @@ function MainApp() {
         weeklyJarFormula: t.weeklyJarFormula,
         noExtraDaysFormula: t.noExtraDaysFormula,
       },
-      activeMonthData.jarAdjustments
+      activeMonthData.jarAdjustments,
+      extraIncomes
     );
-  }, [year, month, monthlyRemaining, variableExpenses, extraDaysPosition, activeMonthData.jarAdjustments, t]);
+  }, [year, month, monthlyRemaining, variableExpenses, extraDaysPosition, activeMonthData.jarAdjustments, extraIncomes, t]);
 
   // Total variable spent in active month
   const totalVariableSpent = useMemo(() => {
@@ -1892,6 +2002,100 @@ function MainApp() {
     }
   };
 
+  const persistExtraIncomeCategoriesChange = (updatedList: CategoryInfo[]) => {
+    const scopedUid = isGuestMode ? undefined : user?.uid;
+    extraIncomeCategoriesRef.current = updatedList;
+    setExtraIncomeCategories(updatedList);
+    saveExtraIncomeCategories(updatedList, scopedUid, isGuestMode);
+    if (user) {
+      if (isCloudSyncReady && isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
+        saveExtraIncomeCategoriesToFirestore(user.uid, updatedList).catch(() => {
+          enqueuePendingExtraIncomeCategories(user.uid, updatedList);
+          setSyncStatus(isOnline ? 'error' : 'offline');
+        });
+      } else {
+        enqueuePendingExtraIncomeCategories(user.uid, updatedList);
+      }
+    }
+  };
+
+  const handleAddExtraIncomeCategory = (category: CategoryInfo) => {
+    const currentList = extraIncomeCategoriesRef.current;
+    if (currentList.some(c => c.id === category.id)) return;
+    persistExtraIncomeCategoriesChange([...currentList, { ...category }]);
+  };
+
+  const handleUpdateExtraIncomeCategoryColor = (id: string, color: string) => {
+    const currentList = extraIncomeCategoriesRef.current;
+    const updatedList = currentList.some(c => c.id === id)
+      ? currentList.map(c => (c.id === id ? { ...c, color } : c))
+      : [...currentList, { id, label: id, color, isCustom: true }];
+    persistExtraIncomeCategoriesChange(updatedList);
+  };
+
+  const handleUpdateExtraIncomeCategoryLabel = (id: string, label: string) => {
+    const currentList = extraIncomeCategoriesRef.current;
+    const updatedList = currentList.some(c => c.id === id)
+      ? currentList.map(c => (c.id === id ? { ...c, label, isCustom: true } : c))
+      : [...currentList, { id, label, color: '#0d9488', isCustom: true }];
+    persistExtraIncomeCategoriesChange(updatedList);
+  };
+
+  const handleDeleteExtraIncomeCategory = (id: string) => {
+    const currentList = extraIncomeCategoriesRef.current;
+    const remaining = currentList.filter(c => c.id !== id);
+    const fallbackCategory = remaining.some(c => c.id === 'extra_interest')
+      ? 'extra_interest'
+      : (remaining[0]?.id || 'extra_interest');
+
+    const prevMap = latestMonthsDataRef.current;
+    const nextMap: Record<string, MonthData> = {};
+    const modifiedMonthKeys: string[] = [];
+
+    for (const [key, mData] of Object.entries(prevMap)) {
+      const hasExtraOrphan = (mData.extraIncomes || []).some(ei => ei && ei.category === id);
+      if (hasExtraOrphan) {
+        modifiedMonthKeys.push(key);
+        nextMap[key] = {
+          ...mData,
+          extraIncomes: (mData.extraIncomes || []).map(ei =>
+            ei && ei.category === id ? { ...ei, category: fallbackCategory } : ei
+          ),
+        };
+      } else {
+        nextMap[key] = mData;
+      }
+    }
+
+    if (modifiedMonthKeys.length > 0) {
+      const targetVersion = persistenceControllerRef.current.incrementMutationVersion();
+      latestMonthsDataRef.current = nextMap;
+      setMonthsData(nextMap);
+      commitBudgetSnapshot(nextMap, targetVersion);
+
+      if (user) {
+        const canSyncOnline = isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid;
+        modifiedMonthKeys.forEach(mKey => {
+          const updatedMonth = nextMap[mKey];
+          if (!updatedMonth) return;
+          const [yStr, mStr] = mKey.split('-');
+          const mYear = parseInt(yStr, 10);
+          const mIdx = parseInt(mStr, 10) - 1;
+          if (isNaN(mYear) || isNaN(mIdx)) return;
+          const opId = generateOpId();
+          enqueuePendingMonth(user.uid, mKey, mYear, mIdx, updatedMonth, opId);
+          if (isCloudSyncReady && canSyncOnline) {
+            saveMonthToFirestoreSerialized(user.uid, mKey, mYear, mIdx, updatedMonth)
+              .then(() => removePendingMonthFromQueue(user.uid, mKey, opId))
+              .catch(() => {});
+          }
+        });
+      }
+    }
+
+    persistExtraIncomeCategoriesChange(remaining);
+  };
+
   const handleAddFixedExpense = (expense: Omit<FixedExpense, 'id'>) => {
     const safeAmount = Number.isFinite(Number(expense.amount)) && Number(expense.amount) >= 0 ? Number(expense.amount) : 0;
     const newExpense: FixedExpense = {
@@ -2121,6 +2325,98 @@ function MainApp() {
     }));
   };
 
+  const handleAddExtraIncome = (extraIncome: Omit<ExtraIncome, 'id'>) => {
+    const normalizedDate = extraIncome.date ? normalizeIsoDateToMonthBounds(extraIncome.date) : null;
+    const cleanDate = normalizedDate || `${year}-${String(month + 1).padStart(2, '0')}-01`;
+    const [incYear, incMonth] = cleanDate.split('-').map(Number);
+    const targetKey = getMonthKey(incYear, incMonth - 1);
+    const safeAmount = Number.isFinite(Number(extraIncome.amount)) && Number(extraIncome.amount) >= 0 ? Number(extraIncome.amount) : 0;
+
+    const newExtraIncome: ExtraIncome = {
+      ...extraIncome,
+      amount: safeAmount,
+      date: cleanDate,
+      id: `ei_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+    };
+
+    pendingExtraIncomeIdsRef.current.add(newExtraIncome.id);
+    deletedExtraIncomeIdsRef.current.delete(`${targetKey}::${newExtraIncome.id}`);
+    deletedExtraIncomeIdsRef.current.delete(newExtraIncome.id);
+
+    mutateMonthData(
+      targetKey,
+      currentMonth => ({
+        ...currentMonth,
+        extraIncomes: [...(currentMonth.extraIncomes || []), newExtraIncome],
+      }),
+      { targetYear: incYear, targetMonth: incMonth - 1 }
+    );
+  };
+
+  const handleDeleteExtraIncome = (id: string) => {
+    deletedExtraIncomeIdsRef.current.set(`${currentKey}::${id}`, Date.now());
+    pendingExtraIncomeIdsRef.current.delete(id);
+
+    mutateMonthData(currentKey, currentMonth => ({
+      ...currentMonth,
+      extraIncomes: (currentMonth.extraIncomes || []).filter(ei => ei.id !== id),
+    }));
+  };
+
+  const handleUpdateExtraIncome = (id: string, updatedFields: Partial<ExtraIncome>) => {
+    pendingExtraIncomeIdsRef.current.add(id);
+
+    const sanitizedFields: Partial<ExtraIncome> = { ...updatedFields };
+    if (sanitizedFields.amount !== undefined) {
+      const amt = Number(sanitizedFields.amount);
+      sanitizedFields.amount = Number.isFinite(amt) && amt >= 0 ? amt : 0;
+    }
+
+    const existing = (latestMonthsDataRef.current[currentKey]?.extraIncomes || []).find(ei => ei.id === id);
+    const rawNextDate = sanitizedFields.date || existing?.date;
+    const normalizedDate = rawNextDate ? normalizeIsoDateToMonthBounds(rawNextDate) : null;
+    if (normalizedDate) {
+      if (sanitizedFields.date !== undefined) {
+        sanitizedFields.date = normalizedDate;
+      }
+      const [incYear, incMonth] = normalizedDate.split('-').map(Number);
+      const targetKey = getMonthKey(incYear, incMonth - 1);
+      if (targetKey !== currentKey && existing) {
+        deletedExtraIncomeIdsRef.current.set(`${currentKey}::${id}`, Date.now());
+        deletedExtraIncomeIdsRef.current.delete(`${targetKey}::${id}`);
+        deletedExtraIncomeIdsRef.current.delete(id);
+        const updatedItem: ExtraIncome = { ...existing, ...sanitizedFields, date: normalizedDate };
+        mutateMonthData(
+          currentKey,
+          currentMonth => ({
+            ...currentMonth,
+            extraIncomes: (currentMonth.extraIncomes || []).filter(ei => ei.id !== id),
+          }),
+          {
+            alsoUpdateKey: targetKey,
+            alsoYear: incYear,
+            alsoMonth: incMonth - 1,
+            alsoUpdater: targetMonthData => ({
+              ...targetMonthData,
+              extraIncomes: [...(targetMonthData.extraIncomes || []).filter(ei => ei.id !== id), updatedItem],
+            }),
+          }
+        );
+        return;
+      }
+    }
+
+    deletedExtraIncomeIdsRef.current.delete(`${currentKey}::${id}`);
+    deletedExtraIncomeIdsRef.current.delete(id);
+
+    mutateMonthData(currentKey, currentMonth => ({
+      ...currentMonth,
+      extraIncomes: (currentMonth.extraIncomes || []).map(ei =>
+        ei.id === id ? { ...ei, ...sanitizedFields } : ei
+      ),
+    }));
+  };
+
   // Optional manual helper: copy fixed expenses and categories from previous month
   const previousMonthDate = new Date(year, month - 1, 1);
   const previousMonthKey = getMonthKey(previousMonthDate.getFullYear(), previousMonthDate.getMonth());
@@ -2301,15 +2597,15 @@ function MainApp() {
 
           <button
             type="button"
-            onClick={() => handleSelectTab('health')}
+            onClick={() => handleSelectTab('extraIncomes')}
             className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center col-span-2 sm:col-span-1 ${
-              activeTab === 'health'
+              activeTab === 'extraIncomes'
                 ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs font-black'
                 : 'hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/60'
             }`}
           >
-            <PieChart className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-            <span className="truncate">{t.tabHealth}</span>
+            <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+            <span className="truncate">{t.tabExtraIncomes}</span>
           </button>
         </div>
 
@@ -2464,19 +2760,22 @@ function MainApp() {
               onDeleteCategory={handleDeleteCategory}
             />
 
-            {/* 50/30/20 & What-If Impact Simulator (Collapsible) */}
-            <FinancialHealthSection
-              income={income}
-              savingsRate={savingsRate}
-              fixedExpenses={fixedExpenses}
-              variableExpenses={variableExpenses}
-              categories={categories}
+            {/* Control de Ingresos Extras (Por debajo de Consumos Diarios, Ancho Completo) */}
+            <ExtraIncomesSection
+              extraIncomes={extraIncomes}
+              categories={extraIncomeCategories}
               currency={currency}
-              daysInMonth={daysInMonth}
-              exactWeeks={4}
-              language={language}
-              year={year}
               month={month}
+              year={year}
+              daysInMonth={daysInMonth}
+              language={language}
+              onAddExtraIncome={handleAddExtraIncome}
+              onDeleteExtraIncome={handleDeleteExtraIncome}
+              onUpdateExtraIncome={handleUpdateExtraIncome}
+              onAddCategory={handleAddExtraIncomeCategory}
+              onUpdateCategoryColor={handleUpdateExtraIncomeCategoryColor}
+              onUpdateCategoryLabel={handleUpdateExtraIncomeCategoryLabel}
+              onDeleteCategory={handleDeleteExtraIncomeCategory}
             />
           </div>
         )}
@@ -2546,21 +2845,23 @@ function MainApp() {
           </div>
         )}
 
-        {activeTab === 'health' && (
+        {activeTab === 'extraIncomes' && (
           <div className="space-y-6">
-            <FinancialHealthSection
-              income={income}
-              savingsRate={savingsRate}
-              fixedExpenses={fixedExpenses}
-              variableExpenses={variableExpenses}
-              categories={categories}
+            <ExtraIncomesSection
+              extraIncomes={extraIncomes}
+              categories={extraIncomeCategories}
               currency={currency}
-              daysInMonth={daysInMonth}
-              exactWeeks={4}
-              language={language}
-              collapsible={false}
-              year={year}
               month={month}
+              year={year}
+              daysInMonth={daysInMonth}
+              language={language}
+              onAddExtraIncome={handleAddExtraIncome}
+              onDeleteExtraIncome={handleDeleteExtraIncome}
+              onUpdateExtraIncome={handleUpdateExtraIncome}
+              onAddCategory={handleAddExtraIncomeCategory}
+              onUpdateCategoryColor={handleUpdateExtraIncomeCategoryColor}
+              onUpdateCategoryLabel={handleUpdateExtraIncomeCategoryLabel}
+              onDeleteCategory={handleDeleteExtraIncomeCategory}
             />
           </div>
         )}
@@ -2635,19 +2936,19 @@ function MainApp() {
             <ShoppingBag className="w-5 h-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
           </button>
 
-          {/* 5. Por último: DIAGNOSTICO & SIMULADOR */}
+          {/* 5. Por último: INGRESOS EXTRAS */}
           <button
             type="button"
-            onClick={() => handleSelectTab('health')}
-            aria-label={t.tabHealth}
-            title={t.tabHealth}
+            onClick={() => handleSelectTab('extraIncomes')}
+            aria-label={t.tabExtraIncomes}
+            title={t.tabExtraIncomes}
             className={`flex items-center justify-center w-11 h-11 rounded-2xl transition-all cursor-pointer active:scale-95 ${
-              activeTab === 'health'
-                ? 'bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 shadow-xs scale-105'
+              activeTab === 'extraIncomes'
+                ? 'bg-teal-50 dark:bg-teal-950/70 border border-teal-200 dark:border-teal-800 shadow-xs scale-105'
                 : 'hover:bg-slate-100 dark:hover:bg-slate-800/60'
             }`}
           >
-            <PieChart className="w-5 h-5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+            <TrendingUp className="w-5 h-5 shrink-0 text-teal-600 dark:text-teal-400" />
           </button>
         </div>
       </nav>
@@ -2786,8 +3087,10 @@ function MainApp() {
                 const remoteData = conflict.remote;
                 const localFixedTotal = (localData?.fixedExpenses || []).reduce((s, f) => s + (Number(f?.amount) || 0), 0);
                 const localVarTotal = (localData?.variableExpenses || []).reduce((s, v) => s + (Number(v?.amount) || 0), 0);
+                const localExtraTotal = (localData?.extraIncomes || []).reduce((s, ei) => s + (Number(ei?.amount) || 0), 0);
                 const remoteFixedTotal = (remoteData?.fixedExpenses || []).reduce((s, f) => s + (Number(f?.amount) || 0), 0);
                 const remoteVarTotal = (remoteData?.variableExpenses || []).reduce((s, v) => s + (Number(v?.amount) || 0), 0);
+                const remoteExtraTotal = (remoteData?.extraIncomes || []).reduce((s, ei) => s + (Number(ei?.amount) || 0), 0);
                 const isResolving = resolvingConflictMonthKey === cKey;
 
                 return (
@@ -2840,6 +3143,12 @@ function MainApp() {
                               {t.conflictItemsCount.replace('{count}', String(localData?.variableExpenses?.length || 0))} · {formatCurrency(localVarTotal, currency)}
                             </span>
                           </div>
+                          <div className="flex justify-between gap-2">
+                            <span>{t.conflictExtraIncomesLabel}:</span>
+                            <span className="font-bold text-teal-700 dark:text-teal-400">
+                              {t.conflictItemsCount.replace('{count}', String(localData?.extraIncomes?.length || 0))} · +{formatCurrency(localExtraTotal, currency)}
+                            </span>
+                          </div>
                         </div>
                         <button
                           type="button"
@@ -2882,6 +3191,12 @@ function MainApp() {
                             <span>{t.conflictVariableLabel}:</span>
                             <span className="font-bold text-slate-900 dark:text-white">
                               {t.conflictItemsCount.replace('{count}', String(remoteData?.variableExpenses?.length || 0))} · {formatCurrency(remoteVarTotal, currency)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span>{t.conflictExtraIncomesLabel}:</span>
+                            <span className="font-bold text-teal-700 dark:text-teal-400">
+                              {t.conflictItemsCount.replace('{count}', String(remoteData?.extraIncomes?.length || 0))} · +{formatCurrency(remoteExtraTotal, currency)}
                             </span>
                           </div>
                         </div>

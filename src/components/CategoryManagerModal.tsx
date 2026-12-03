@@ -12,6 +12,8 @@ interface CategoryManagerModalProps {
   onUpdateCategoryColor: (id: string, color: string) => void;
   onUpdateCategoryLabel?: (id: string, label: string) => void;
   onDeleteCategory: (id: string) => void;
+  defaultCategoriesMap?: Record<string, CategoryInfo>;
+  categoryResolver?: (id: string, customCategories?: CategoryInfo[], language?: string) => CategoryInfo;
   titleContext?: string;
   language?: string;
 }
@@ -30,6 +32,8 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   onUpdateCategoryColor,
   onUpdateCategoryLabel,
   onDeleteCategory,
+  defaultCategoriesMap = CATEGORIES,
+  categoryResolver = getCategoryInfo,
   titleContext,
   language = 'es',
 }) => {
@@ -45,7 +49,10 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
     e.preventDefault();
     if (!newCatLabel.trim()) return;
 
-    const id = `cat_${Date.now()}`;
+    const baseId = `cat_${Date.now()}`;
+    const id = categories.some((c) => c.id === baseId)
+      ? `${baseId}_${Math.random().toString(36).slice(2, 5)}`
+      : baseId;
     const newCategory: CategoryInfo = {
       id,
       label: newCatLabel.trim(),
@@ -59,14 +66,14 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
 
   const startEditCategory = (cat: CategoryInfo) => {
     setEditingId(cat.id);
-    const catInfo = getCategoryInfo(cat.id, categories, language);
+    const catInfo = categoryResolver(cat.id, categories, language);
     setEditingLabel(catInfo.label);
   };
 
   const handleSaveEditCategory = (id: string) => {
     const trimmed = editingLabel.trim();
     const cat = categories.find((c) => c.id === id);
-    const currentDisplayLabel = cat ? getCategoryInfo(cat.id, categories, language).label : '';
+    const currentDisplayLabel = cat ? categoryResolver(cat.id, categories, language).label : '';
     if (trimmed && trimmed !== currentDisplayLabel && onUpdateCategoryLabel) {
       onUpdateCategoryLabel(id, trimmed);
     }
@@ -181,8 +188,8 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
             <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden max-h-64 sm:max-h-72 overflow-y-auto no-scrollbar">
               {categories.map((cat) => {
                 const isEditing = editingId === cat.id;
-                const isDefaultCategory = Boolean(CATEGORIES[cat.id]);
-                const catInfo = getCategoryInfo(cat.id, categories, language);
+                const isDefaultCategory = Boolean(defaultCategoriesMap[cat.id]);
+                const catInfo = categoryResolver(cat.id, categories, language);
 
                 return (
                   <div key={cat.id} className="p-3 bg-white dark:bg-slate-900 flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">

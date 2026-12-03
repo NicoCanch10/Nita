@@ -113,6 +113,10 @@
           "type": "array",
           "description": "List of daily variable expenses and purchases"
         },
+        "extraIncomes": {
+          "type": "array",
+          "description": "List of extra income entries that add funds to the matching date-range jar"
+        },
         "jarAdjustments": {
           "type": ["object", "null"],
           "description": "Per-jar budget carry-over adjustments map"
@@ -231,6 +235,10 @@
     "/users/{userId}/categories/global": {
       "schema": "CategoryList",
       "description": "Customized global budget categories and colors for the user"
+    },
+    "/users/{userId}/categories/extraIncomes": {
+      "schema": "CategoryList",
+      "description": "Customized extra income categories and colors for the user"
     },
     "/users/{userId}/months/{monthKey}": {
       "schema": "MonthData",

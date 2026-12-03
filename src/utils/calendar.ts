@@ -1,6 +1,7 @@
 import { 
   WeekBreakdown, 
   VariableExpense, 
+  ExtraIncome,
   MonthCalculationDetails, 
   Frasco, 
   FiveJarsCalculation,
@@ -342,7 +343,8 @@ export function calculateFiveJars(
     weeklyJarFormula?: string;
     noExtraDaysFormula?: string;
   },
-  jarAdjustments?: Record<number, number>
+  jarAdjustments?: Record<number, number>,
+  extraIncomes: ExtraIncome[] = []
 ): FiveJarsCalculation {
   const daysInMonth = getDaysInMonth(year, month);
   const extraDays = Math.max(0, daysInMonth - 28);
@@ -360,35 +362,40 @@ export function calculateFiveJars(
   const formatDaysRange = (start: number, end: number) =>
     daysRangeTemplate.replace('{start}', String(start)).replace('{end}', String(end));
 
-  const helperFilterSpent = (startDay: number, endDay: number) => {
-    if (startDay <= 0 || endDay <= 0) return 0;
-    return variableExpenses
-      .filter(exp => {
-        if (!exp.date) return false;
-        const normalizedDate = normalizeIsoDateToMonthBounds(exp.date);
+  const helperFilterAmount = (
+    items: Array<{ date?: string; amount?: number }>,
+    startDay: number,
+    endDay: number
+  ) => {
+    if (startDay <= 0 || endDay <= 0 || !Array.isArray(items)) return 0;
+    return items
+      .filter(item => {
+        if (!item?.date) return false;
+        const normalizedDate = normalizeIsoDateToMonthBounds(item.date);
         if (normalizedDate) {
           const [expYear, expMonth, expDay] = normalizedDate.split('-').map(Number);
           return expYear === year && (expMonth - 1) === month && expDay >= startDay && expDay <= endDay;
         }
-        const [expYear, expMonth, rawDay] = exp.date.split('-').map(Number);
+        const [expYear, expMonth, rawDay] = item.date.split('-').map(Number);
         if (!Number.isFinite(expYear) || !Number.isFinite(expMonth) || !Number.isFinite(rawDay)) return false;
         const expDay = Math.min(daysInMonth, Math.max(1, rawDay));
         return expYear === year && (expMonth - 1) === month && expDay >= startDay && expDay <= endDay;
       })
-      .reduce((sum, exp) => {
-        const amt = Number(exp.amount);
+      .reduce((sum, item) => {
+        const amt = Number(item.amount);
         return sum + (Number.isFinite(amt) && amt >= 0 ? amt : 0);
       }, 0);
   };
 
   const ranges = getMonthJarRanges(year, month, extraDaysPosition, labels);
   const jars: Frasco[] = ranges.map(range => {
-    const spent = helperFilterSpent(range.startDay, range.endDay);
+    const spent = helperFilterAmount(variableExpenses, range.startDay, range.endDay);
+    const extraIncome = helperFilterAmount(extraIncomes, range.startDay, range.endDay);
     const overbudgetAdj = (jarAdjustments && jarAdjustments[range.number]) || 0;
     const fixedExpenseAdj =
       (jarAdjustments && jarAdjustments[FIXED_EXPENSE_JAR_OFFSET_KEY_BASE + range.number]) || 0;
     const jarBaseAmount = range.isExtraDaysJar ? jar1Amount : weeklyJarAmount;
-    const effectiveAmount = Math.max(0, jarBaseAmount + fixedExpenseAdj + overbudgetAdj);
+    const effectiveAmount = Math.max(0, jarBaseAmount + fixedExpenseAdj + overbudgetAdj + extraIncome);
 
     return {
       number: range.number,
@@ -408,12 +415,15 @@ export function calculateFiveJars(
         : weeklyJarFormulaText,
       amount: effectiveAmount,
       spent,
+      extraIncome,
       remaining: effectiveAmount - spent,
       isExtraDaysJar: range.isExtraDaysJar,
       adjustment: overbudgetAdj,
       baseAmount: jarBaseAmount,
     };
   });
+
+  const totalExtraIncome = jars.reduce((sum, j) => sum + (j.extraIncome || 0), 0);
 
   return {
     calculationBaseType,
@@ -425,6 +435,7 @@ export function calculateFiveJars(
     jar1Amount,
     restAmount,
     weeklyJarAmount,
+    totalExtraIncome,
     jars,
   };
 }
