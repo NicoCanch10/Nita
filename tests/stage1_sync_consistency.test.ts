@@ -1629,8 +1629,10 @@ describe('NITA — Sincronización Multi-dispositivo Google / Firestore (Disposi
       const monthDocRefA = doc(dbA, 'users', sameUid, 'months', testMonthKey);
       const monthDocRefB = doc(dbB, 'users', sameUid, 'months', testMonthKey);
 
-      // Limpieza inicial
-      await deleteDoc(monthDocRefA);
+      // Limpieza inicial (con permisos de admin de prueba porque las reglas bloquean delete desde cliente)
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        await deleteDoc(doc(context.firestore(), 'users', sameUid, 'months', testMonthKey));
+      });
 
       // --- Flujo A -> B ---
       let lastSnapshotB: any = null;
@@ -1656,7 +1658,10 @@ describe('NITA — Sincronización Multi-dispositivo Google / Firestore (Disposi
       // 1. A modifica ingresos -> B recibe el cambio sin recargar
       let waitB = waitForNextSnapshotB();
       await setDoc(monthDocRefA, {
+        userId: sameUid,
         monthKey: testMonthKey,
+        year: 2026,
+        month: 9,
         income: 4200,
         savingsRate: 15,
         extraDaysPosition: 'end',
@@ -1732,10 +1737,16 @@ describe('NITA — Sincronización Multi-dispositivo Google / Firestore (Disposi
         });
       };
 
+      // Drenar snapshot inicial del documento ya existente en servidor (de Flujo A -> B)
+      await waitForNextSnapshotA();
+
       // 6. B modifica los datos (ingreso 5500, nuevo gasto fijo y nuevo variable) -> A recibe los cambios sin recargar
       let waitA = waitForNextSnapshotA();
       await setDoc(monthDocRefB, {
+        userId: sameUid,
         monthKey: testMonthKey,
+        year: 2026,
+        month: 9,
         income: 5500,
         savingsRate: 10,
         extraDaysPosition: 'end',

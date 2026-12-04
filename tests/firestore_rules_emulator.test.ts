@@ -894,8 +894,11 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
 
   function classifyRuleError(err: unknown): {
     classification: RuleOutcomeClassification;
-    fullError: string;
+    fullError: string | null;
   } {
+    if (err == null) {
+      return { classification: 'ALLOWED', fullError: null };
+    }
     const code = (err as { code?: string })?.code;
     const message = err instanceof Error ? err.message : String(err);
     const fullError = code ? `[${code}] ${message}` : message;
@@ -1258,7 +1261,7 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
             ...c.patch,
           }).catch((e) => e)
         );
-        assert.equal(res.classification, 'SECURITY_VALIDATION_DENIED', res.fullError);
+        assert.equal(res.classification, 'SECURITY_VALIDATION_DENIED', res.fullError ?? undefined);
       }
     });
 
@@ -1323,7 +1326,7 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
             updatedAt: new Date().toISOString(),
           }).catch((e) => e)
         );
-        assert.equal(res.classification, 'SECURITY_VALIDATION_DENIED', res.fullError);
+        assert.equal(res.classification, 'SECURITY_VALIDATION_DENIED', res.fullError ?? undefined);
       }
     });
 
@@ -1391,7 +1394,7 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
       const dropCreatedAtPayload = { ...fullPayload } as Record<string, unknown>;
       delete dropCreatedAtPayload.createdAt;
       const dropRes = classifyRuleError(await setDoc(monthRef, dropCreatedAtPayload).catch((e) => e));
-      assert.equal(dropRes.classification, 'SECURITY_VALIDATION_DENIED', dropRes.fullError);
+      assert.equal(dropRes.classification, 'SECURITY_VALIDATION_DENIED', dropRes.fullError ?? undefined);
 
       // ExtraIncomes maliciosos deben rechazarse
       for (const badExtra of [
@@ -1406,7 +1409,7 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
             updatedAt: '2026-12-02T12:15:00.000Z',
           }).catch((e) => e)
         );
-        assert.equal(badRes.classification, 'SECURITY_VALIDATION_DENIED', badRes.fullError);
+        assert.equal(badRes.classification, 'SECURITY_VALIDATION_DENIED', badRes.fullError ?? undefined);
       }
     });
   });
