@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { CurrencyCode, MonthCalculationDetails, FiveJarsCalculation } from '../types/budget';
+import { CurrencyCode } from '../types/budget';
 import {
   CURRENCIES,
   formatCurrency,
@@ -21,18 +21,9 @@ import {
 interface MetricCardsProps {
   income: number;
   savingsRate: number;
-  totalSavings: number;
   onIncomeChange: (amount: number) => void;
   onSavingsRateChange: (rate: number) => void;
-  totalFixedExpenses: number;
-  paidFixedExpenses: number;
-  pendingFixedExpenses: number;
-  totalVariableSpent: number;
-  monthlyRemaining: number;
-  calcDetails: MonthCalculationDetails;
-  remainingJars: FiveJarsCalculation;
   currency: CurrencyCode;
-  currentDay: number | null;
   language?: string;
   year?: number;
   month?: number;
@@ -41,12 +32,8 @@ interface MetricCardsProps {
 export const MetricCards: React.FC<MetricCardsProps> = ({
   income,
   savingsRate,
-  totalSavings,
   onIncomeChange,
   onSavingsRateChange,
-  totalFixedExpenses,
-  monthlyRemaining,
-  calcDetails,
   currency,
   language = 'es',
   year,

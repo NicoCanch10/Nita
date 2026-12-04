@@ -1203,4 +1203,39 @@ describe('NITA Etapa 2A.2.3 — Correcciones Finales de Autenticación, Sesiones
     assert.equal(getPendingSyncQueue(userA).length, 0);
     assert.equal(getPendingSyncQueue(userB).length, 1);
   });
+
+  test('K. Cuenta nativa Firebase Email/Password (@users.nita.app): valida online/offline sin usr_* ni exponer correo sintético', async () => {
+    const nativeUid = 'firebaseNativeUid_987';
+    const persisted: CachedUserData = {
+      uid: nativeUid,
+      email: null,
+      displayName: 'MartinNativo',
+      photoURL: null,
+      providerId: 'password',
+    };
+    saveActiveSession(persisted);
+    assert.equal(isValidPersistedSession(getActiveSession(), nativeUid), true);
+
+    const nativeUser = makeStubAuthUser({
+      uid: nativeUid,
+      displayName: 'MartinNativo',
+      email: 'martinnativo@users.nita.app',
+      providerId: 'password',
+      forceHandler: async () => ({ claims: { firebase: { sign_in_provider: 'password' } } }),
+      cacheHandler: async () => null,
+    });
+
+    const onlineEval = await evaluateAuthUserSession(nativeUser, true, getActiveSession());
+    assert.equal(onlineEval.status, 'valid_online');
+    assert.equal(onlineEval.choice, 'password');
+    assert.equal(onlineEval.isFirebaseAuthActive, true);
+    assert.equal(onlineEval.userData?.email, null);
+    assert.equal(onlineEval.userData?.displayName, 'MartinNativo');
+
+    const offlineEval = await evaluateAuthUserSession(nativeUser, false, getActiveSession());
+    assert.equal(offlineEval.status, 'degraded_offline');
+    assert.equal(offlineEval.choice, 'password');
+    assert.equal(offlineEval.isFirebaseAuthActive, false);
+    assert.equal(offlineEval.userData?.uid, nativeUid);
+  });
 });

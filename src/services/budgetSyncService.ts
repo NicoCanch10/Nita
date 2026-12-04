@@ -1236,16 +1236,6 @@ export async function fetchAndSyncUserData(
 }
 
 /**
- * Backwards compatibility helper
- */
-export async function migrateLocalDataToFirestoreIfEmpty(
-  userId: string, 
-  userMeta?: { email?: string | null; displayName?: string | null; photoURL?: string | null }
-): Promise<void> {
-  await fetchAndSyncUserData(userId, userMeta);
-}
-
-/**
  * Wraps an async Firestore promise with a network timeout (default 25s)
  * to prevent hanging indefinitely while allowing full completion over slow mobile networks.
  */

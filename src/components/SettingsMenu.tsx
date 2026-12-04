@@ -91,7 +91,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   const { isInstalled } = usePWAInstall();
   const { user, signOutUser, changePassword, isGuestMode, exitGuestMode, isFirebaseAuthActive, isOnline, isOfflineSession } = useAuth();
 
-  // Password change state (for usr_* password accounts)
+  // Password change state (for password accounts)
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
   const [currentPasswordInput, setCurrentPasswordInput] = useState('');
   const [newPasswordInput, setNewPasswordInput] = useState('');
@@ -100,7 +100,12 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [changePasswordError, setChangePasswordError] = useState<string | null>(null);
   const [changePasswordSuccess, setChangePasswordSuccess] = useState<string | null>(null);
-  const isNitaPasswordAccount = Boolean(user && user.uid.startsWith('usr_'));
+  const isNitaPasswordAccount = Boolean(
+    user &&
+      (user.providerId === 'password' ||
+        user.providerData?.some((p) => p.providerId === 'password') ||
+        user.uid.startsWith('usr_'))
+  );
   const scopedUserId = isGuestMode ? undefined : user?.uid;
 
   // Language state

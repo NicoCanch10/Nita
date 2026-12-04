@@ -1604,14 +1604,6 @@ function MainApp() {
     return fixedExpenses.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
   }, [fixedExpenses]);
 
-  const paidFixedExpenses = useMemo(() => {
-    return fixedExpenses.filter(e => e.isPaid).reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-  }, [fixedExpenses]);
-
-  const pendingFixedExpenses = useMemo(() => {
-    return fixedExpenses.filter(e => !e.isPaid).reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-  }, [fixedExpenses]);
-
   // Subsequent month details for cross-month upcoming due date alerts
   const nextMonth = useMemo(() => (month === 11 ? 0 : month + 1), [month]);
   const nextYear = useMemo(() => (month === 11 ? year + 1 : year), [month, year]);
@@ -1666,11 +1658,6 @@ function MainApp() {
       extraIncomes
     );
   }, [year, month, monthlyRemaining, variableExpenses, extraDaysPosition, activeMonthData.jarAdjustments, extraIncomes, t]);
-
-  // Total variable spent in active month
-  const totalVariableSpent = useMemo(() => {
-    return variableExpenses.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-  }, [variableExpenses]);
 
   // Handlers for month-isolated state
   const handleIncomeChange = (amount: number) => {
@@ -2687,18 +2674,9 @@ function MainApp() {
             <MetricCards
               income={income}
               savingsRate={savingsRate}
-              totalSavings={totalSavings}
               onIncomeChange={handleIncomeChange}
               onSavingsRateChange={handleSavingsRateChange}
-              totalFixedExpenses={totalFixedExpenses}
-              paidFixedExpenses={paidFixedExpenses}
-              pendingFixedExpenses={pendingFixedExpenses}
-              totalVariableSpent={totalVariableSpent}
-              monthlyRemaining={monthlyRemaining}
-              calcDetails={calcDetails}
-              remainingJars={remainingJars}
               currency={currency}
-              currentDay={currentDay}
               language={language}
               year={year}
               month={month}

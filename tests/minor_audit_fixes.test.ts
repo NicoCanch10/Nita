@@ -151,32 +151,13 @@ describe('NITA — Auditoría Severidad Menor: Soluciones y Verificación', () =
     assert.equal(formatSavingsPercent(99.9966), '99.99');
     assert.equal(formatSavingsPercent(100), '100');
 
-    const emptyCalc = calculateFiveJars(2026, 9, 29999, 'remaining', [], 'end');
     const metricHtml = renderToStaticMarkup(
       React.createElement(MetricCards, {
         income: 30000,
         savingsRate: tinyRate,
-        totalSavings: 1,
         onIncomeChange: noop,
         onSavingsRateChange: noop,
-        totalFixedExpenses: 0,
-        paidFixedExpenses: 0,
-        pendingFixedExpenses: 0,
-        totalVariableSpent: 0,
-        monthlyRemaining: 29999,
-        calcDetails: {
-          daysInMonth: 31,
-          coreDays: 28,
-          extraDays: 3,
-          dailyBaseBudget: 29999 / 31,
-          extraDaysAmount: (29999 / 31) * 3,
-          extraPerWeek: ((29999 / 31) * 3) / 4,
-          baseWeekBudget: (29999 / 31) * 7,
-          totalWeeklyBudget: 29999 / 4,
-        },
-        remainingJars: emptyCalc,
         currency: 'ARS',
-        currentDay: 1,
         language: 'es',
         year: 2026,
         month: 9,

@@ -16,6 +16,8 @@ import {
   getActiveSession,
   isSessionRevokedError,
   isRequiresRecentLoginError,
+  isSyntheticNitaEmail,
+  stripSyntheticEmailUsername,
 } from '../services/authAccountService';
 import {
   clearSyncSessionValidationState,
@@ -64,7 +66,6 @@ interface AuthContextValue {
   registerWithUsername: (username: string, password: string) => Promise<void>;
   signInWithUsername: (username: string, password: string) => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
-  checkUsernameAvailable: (username: string) => Promise<boolean>;
   signOutUser: () => Promise<void>;
   verifySessionStatus: () => Promise<boolean>;
 }
@@ -188,7 +189,7 @@ export function isValidPersistedSession(
     if (persisted.providerId !== 'password') return false;
     if (!isValidPositiveEpoch(persisted.sessionEpoch)) return false;
   } else {
-    if (persisted.providerId === 'password') return false;
+    if (persisted.providerId !== 'google.com' && persisted.providerId !== 'password') return false;
   }
   return true;
 }
@@ -198,10 +199,10 @@ function serializeFirebaseUser(
   claims: Record<string, unknown>,
   fallbackSession?: CachedUserData | null
 ): { userData: CachedUserData; choice: 'google' | 'password'; valid: boolean } {
-  const isCustomPasswordUser =
+  const isLegacyCustomPasswordUser =
     claims.provider === 'nita_password' || fbUser.uid.startsWith('usr_');
 
-  if (isCustomPasswordUser) {
+  if (isLegacyCustomPasswordUser) {
     const valid =
       fbUser.uid.startsWith('usr_') &&
       claims.provider === 'nita_password' &&
@@ -223,6 +224,41 @@ function serializeFirebaseUser(
         providerId: 'password',
         sessionEpoch: isValidPositiveEpoch(claims.sessionEpoch) ? claims.sessionEpoch : undefined,
         providerData: [{ providerId: 'password', displayName, email: null, photoURL: null }],
+        isOfflineSession: false,
+      },
+    };
+  }
+
+  const firebaseClaims =
+    claims.firebase && typeof claims.firebase === 'object'
+      ? (claims.firebase as Record<string, unknown>)
+      : null;
+  const isNativePasswordUser =
+    fbUser.providerData?.some((p) => p.providerId === 'password') ||
+    firebaseClaims?.sign_in_provider === 'password' ||
+    isSyntheticNitaEmail(fbUser.email);
+
+  if (isNativePasswordUser) {
+    const sameUserFallbackName =
+      fallbackSession && fallbackSession.uid === fbUser.uid ? fallbackSession.displayName : null;
+    const displayName =
+      fbUser.displayName ||
+      sameUserFallbackName ||
+      stripSyntheticEmailUsername(fbUser.email) ||
+      fbUser.email?.split('@')[0] ||
+      'Usuario';
+    const visibleEmail = isSyntheticNitaEmail(fbUser.email) ? null : fbUser.email;
+
+    return {
+      choice: 'password',
+      valid: true,
+      userData: {
+        uid: fbUser.uid,
+        email: visibleEmail,
+        displayName,
+        photoURL: null,
+        providerId: 'password',
+        providerData: [{ providerId: 'password', displayName, email: visibleEmail, photoURL: null }],
         isOfflineSession: false,
       },
     };
@@ -759,7 +795,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(synthesizeUser(evaluation.userData, !activeOnline));
         setLoading(false);
 
-        if (activeOnline && evaluation.choice === 'google') {
+        if (activeOnline && (evaluation.choice === 'google' || evaluation.choice === 'password')) {
           void ensureUserProfileDoc(evaluation.userData);
         }
         return;
@@ -872,11 +908,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  // Deprecated username availability probe retained cleanly without querying /accounts
-  const checkUsernameAvailable = async (): Promise<boolean> => {
-    return true;
-  };
-
   const registerWithUsername = async (username: string, password: string) => {
     setAuthError(null);
     try {
@@ -890,6 +921,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsGuestMode(false);
       setIsFirebaseAuthActive(activeOnline);
       setUser(synth);
+      void ensureUserProfileDoc(userData);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setAuthError(msg);
@@ -910,6 +942,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsGuestMode(false);
       setIsFirebaseAuthActive(activeOnline);
       setUser(synth);
+      void ensureUserProfileDoc(userData);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setAuthError(msg);
@@ -970,7 +1003,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         registerWithUsername,
         signInWithUsername,
         changePassword,
-        checkUsernameAvailable,
         signOutUser,
         verifySessionStatus,
       }}

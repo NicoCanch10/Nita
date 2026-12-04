@@ -1,17 +1,18 @@
 import {
-  signInWithCustomToken,
-  signOut,
+  createUserWithEmailAndPassword,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  signInWithEmailAndPassword,
+  updatePassword,
+  updateProfile,
   type Auth,
   type User,
 } from 'firebase/auth';
-import { httpsCallable, type Functions } from 'firebase/functions';
 import {
   auth,
   ensureAuthPersistence,
-  functions,
 } from '../lib/firebase';
 import {
-  clearSyncSessionValidationState,
   setSyncSessionValidationState,
 } from '../lib/syncSessionGate';
 import type { CachedUserData } from '../context/AuthContext';
@@ -19,27 +20,17 @@ import type { CachedUserData } from '../context/AuthContext';
 export const ACTIVE_SESSION_KEY = 'nita_active_user_session';
 const LEGACY_LOCAL_ACCOUNTS_KEY = 'nita_registered_accounts';
 export const MAX_PASSWORD_LENGTH = 1024;
-
-export interface BackendAuthTokenResponse {
-  customToken: string;
-  uid: string;
-  displayName: string;
-  sessionEpoch: number;
-  migratedFrom?: 'sha256' | 'legacy_fallback';
-}
-
-export interface BackendChangePasswordResponse {
-  customToken: string;
-  uid: string;
-  sessionEpoch: number;
-}
+export const NITA_SYNTHETIC_EMAIL_DOMAIN = 'users.nita.app';
 
 export interface AuthAccountDeps {
   authInstance?: Auth;
-  functionsInstance?: Functions;
-  callableInvoker?: <TReq, TRes>(name: string, payload: TReq) => Promise<TRes>;
   ensurePersistence?: () => Promise<void>;
   isOnlineFn?: () => boolean;
+  createUserFn?: (authInst: Auth, email: string, password: string) => Promise<{ user: User }>;
+  signInFn?: (authInst: Auth, email: string, password: string) => Promise<{ user: User }>;
+  updateProfileFn?: (user: User, profile: { displayName?: string | null }) => Promise<void>;
+  reauthenticateFn?: (user: User, email: string, currentPassword: string) => Promise<void>;
+  updatePasswordFn?: (user: User, newPassword: string) => Promise<void>;
 }
 
 export type AuthOperation = 'register' | 'signin' | 'change_password';
@@ -66,6 +57,24 @@ export class AuthFlowError extends Error {
     this.isOfflineOrNetwork = Boolean(options?.isOfflineOrNetwork);
     this.requiresReauth = Boolean(options?.requiresReauth);
   }
+}
+
+export function usernameToSyntheticEmail(username: string): string {
+  const cleanLower = typeof username === 'string' ? username.trim().toLowerCase() : '';
+  return `${cleanLower}@${NITA_SYNTHETIC_EMAIL_DOMAIN}`;
+}
+
+export function isSyntheticNitaEmail(email: string | null | undefined): boolean {
+  if (typeof email !== 'string') return false;
+  return email.trim().toLowerCase().endsWith(`@${NITA_SYNTHETIC_EMAIL_DOMAIN}`);
+}
+
+export function stripSyntheticEmailUsername(email: string | null | undefined): string | null {
+  if (!isSyntheticNitaEmail(email)) return null;
+  const trimmed = email!.trim();
+  const atIndex = trimmed.lastIndexOf('@');
+  if (atIndex <= 0) return null;
+  return trimmed.slice(0, atIndex);
 }
 
 export function isRequiresRecentLoginError(err: unknown): boolean {
@@ -116,7 +125,7 @@ function sanitizeSafeValidationMessage(rawMessage: string, fallback: string): st
 }
 
 /**
- * Mapea errores de Cloud Functions y Firebase Auth a mensajes claros en español
+ * Mapea errores de Firebase Auth (y códigos heredados de backend) a mensajes claros en español
  * sin exponer hashes, salts, tokens ni detalles internos.
  */
 export function mapAuthBackendError(err: unknown, operation: AuthOperation): AuthFlowError {
@@ -141,11 +150,19 @@ export function mapAuthBackendError(err: unknown, operation: AuthOperation): Aut
   ) {
     return new AuthFlowError(
       'No pudimos conectarnos con el servidor de NITA. Verifica tu conexión a internet e intenta nuevamente.',
-      { code: rawCode || 'unavailable', isOfflineOrNetwork: true }
+      { code: rawCode || 'auth/network-request-failed', isOfflineOrNetwork: true }
     );
   }
 
-  // 2. Solicitud de reautenticación reciente (NO implica sesión revocada ni cierre destructivo)
+  // 2. Proveedor Email/Password no habilitado en Firebase Console
+  if (rawCode === 'auth/operation-not-allowed') {
+    return new AuthFlowError(
+      'El inicio de sesión con usuario y contraseña no está habilitado todavía en Firebase Authentication. Activa "Correo electrónico / contraseña" en la consola de Firebase.',
+      { code: rawCode }
+    );
+  }
+
+  // 3. Solicitud de reautenticación reciente
   if (rawCode === 'auth/requires-recent-login') {
     return new AuthFlowError(
       'Por tu seguridad, esta acción requiere que confirmes tu identidad recientemente. Vuelve a autenticarte e intenta nuevamente; tus datos locales permanecen intactos.',
@@ -153,7 +170,26 @@ export function mapAuthBackendError(err: unknown, operation: AuthOperation): Aut
     );
   }
 
-  // 3. Sesión revocada / token expirado / credenciales de usuario inválidas en Firebase Auth
+  // 4. Credenciales incorrectas en login o cambio de contraseña (antes de evaluar revocación por user-not-found)
+  if (
+    rawCode === 'auth/invalid-credential' ||
+    rawCode === 'auth/wrong-password' ||
+    rawCode === 'auth/invalid-login-credentials' ||
+    (operation === 'signin' && rawCode === 'auth/user-not-found')
+  ) {
+    if (operation === 'change_password') {
+      return new AuthFlowError('La contraseña actual ingresada es incorrecta.', {
+        code: rawCode,
+        isSessionRevoked: false,
+      });
+    }
+    return new AuthFlowError('Usuario o contraseña incorrectos.', {
+      code: rawCode,
+      isSessionRevoked: false,
+    });
+  }
+
+  // 5. Sesión revocada / token expirado / usuario eliminado durante sesión activa
   if (
     rawCode === 'auth/user-token-expired' ||
     rawCode === 'auth/id-token-revoked' ||
@@ -167,7 +203,7 @@ export function mapAuthBackendError(err: unknown, operation: AuthOperation): Aut
     );
   }
 
-  // 3. Error de Custom Token inválido o expirado al autenticar con Firebase Auth
+  // 6. Error de Custom Token inválido o expirado
   if (rawCode === 'auth/invalid-custom-token' || rawCode === 'auth/custom-token-mismatch') {
     return new AuthFlowError(
       'No se pudo validar la sesión segura con Firebase Authentication. Intenta iniciar sesión nuevamente.',
@@ -175,23 +211,31 @@ export function mapAuthBackendError(err: unknown, operation: AuthOperation): Aut
     );
   }
 
-  // 4. Rate limit / protección contra abuso
-  if (shortCode === 'resource-exhausted') {
+  // 7. Rate limit / protección contra abuso
+  if (shortCode === 'resource-exhausted' || rawCode === 'auth/too-many-requests') {
     return new AuthFlowError(
       'Demasiados intentos en poco tiempo. Espera unos minutos antes de volver a intentarlo.',
-      { code: rawCode || 'functions/resource-exhausted' }
+      { code: rawCode || 'auth/too-many-requests' }
     );
   }
 
-  // 5. Nombre de usuario ya existente
-  if (shortCode === 'already-exists') {
+  // 8. Nombre de usuario ya existente
+  if (shortCode === 'already-exists' || rawCode === 'auth/email-already-in-use') {
     return new AuthFlowError(
       'Ese nombre de usuario ya está en uso. Por favor, elige otro o inicia sesión.',
-      { code: rawCode || 'functions/already-exists' }
+      { code: rawCode || 'auth/email-already-in-use' }
     );
   }
 
-  // 6. Unauthenticated (credenciales erróneas o sesión/época revocada)
+  // 9. Contraseña débil / correo sintético inválido
+  if (rawCode === 'auth/weak-password') {
+    return new AuthFlowError('La contraseña debe tener al menos 6 caracteres.', { code: rawCode });
+  }
+  if (rawCode === 'auth/invalid-email') {
+    return new AuthFlowError('El nombre de usuario ingresado no es válido.', { code: rawCode });
+  }
+
+  // 10. Unauthenticated heredado
   if (shortCode === 'unauthenticated') {
     if (operation === 'change_password') {
       const looksRevoked =
@@ -219,7 +263,7 @@ export function mapAuthBackendError(err: unknown, operation: AuthOperation): Aut
     });
   }
 
-  // 7. Precondición fallida (/userSecurity faltante/inconsistente o formato heredado inválido)
+  // 11. Precondición fallida
   if (shortCode === 'failed-precondition') {
     return new AuthFlowError(
       'No fue posible completar la autenticación por una inconsistencia de seguridad en la cuenta. Intenta nuevamente o contacta soporte.',
@@ -227,7 +271,7 @@ export function mapAuthBackendError(err: unknown, operation: AuthOperation): Aut
     );
   }
 
-  // 8. Permiso denegado (ej. proveedor no corresponde a nita_password)
+  // 12. Permiso denegado
   if (shortCode === 'permission-denied') {
     return new AuthFlowError(
       'Esta operación solo está disponible para cuentas autenticadas con usuario y contraseña de NITA.',
@@ -235,7 +279,7 @@ export function mapAuthBackendError(err: unknown, operation: AuthOperation): Aut
     );
   }
 
-  // 9. Argumentos inválidos
+  // 13. Argumentos inválidos
   if (shortCode === 'invalid-argument') {
     return new AuthFlowError(
       sanitizeSafeValidationMessage(rawMessage, 'Los datos ingresados no son válidos.'),
@@ -243,7 +287,7 @@ export function mapAuthBackendError(err: unknown, operation: AuthOperation): Aut
     );
   }
 
-  // 10. Conflicto transaccional / abortado
+  // 14. Conflicto transaccional / abortado
   if (shortCode === 'aborted') {
     return new AuthFlowError(
       'La operación fue interrumpida por un cambio simultáneo en la cuenta. Intenta nuevamente.',
@@ -251,9 +295,9 @@ export function mapAuthBackendError(err: unknown, operation: AuthOperation): Aut
     );
   }
 
-  // 11. Genérico seguro (nunca exponer detalles internos)
+  // 15. Genérico seguro (nunca exponer detalles internos)
   return new AuthFlowError('No se pudo completar la operación de autenticación. Intenta nuevamente.', {
-    code: rawCode || 'functions/internal',
+    code: rawCode || 'auth/internal-error',
   });
 }
 
@@ -300,75 +344,17 @@ export function validatePasswordFormat(password: string): { valid: boolean; erro
   return { valid: true };
 }
 
-async function invokeBackendCallable<TReq, TRes>(
-  name: string,
-  payload: TReq,
-  deps?: AuthAccountDeps
-): Promise<TRes> {
-  if (deps?.callableInvoker) {
-    return await deps.callableInvoker<TReq, TRes>(name, payload);
-  }
-  const fnInstance = deps?.functionsInstance || functions;
-  const callable = httpsCallable<TReq, TRes>(fnInstance, name);
-  const result = await callable(payload);
-  return result.data;
-}
-
-async function signInAndVerifyCustomTokenSession(
-  expectedUid: string,
-  expectedEpoch: number,
-  customToken: string,
-  deps?: AuthAccountDeps
-): Promise<User> {
-  if (
-    !expectedUid ||
-    typeof expectedUid !== 'string' ||
-    !expectedUid.startsWith('usr_') ||
-    expectedUid.length <= 4 ||
-    !isValidPositiveEpoch(expectedEpoch) ||
-    !customToken ||
-    typeof customToken !== 'string'
-  ) {
-    throw new AuthFlowError('La respuesta del servidor de autenticación es incompleta o inválida.', {
-      code: 'auth/invalid-custom-token',
-    });
-  }
-
-  const targetAuth = deps?.authInstance || auth;
+async function ensureTargetPersistence(deps?: AuthAccountDeps): Promise<void> {
   if (deps?.ensurePersistence) {
     await deps.ensurePersistence().catch(() => {});
   } else if (!deps?.authInstance) {
     await ensureAuthPersistence().catch(() => {});
   }
-
-  const credential = await signInWithCustomToken(targetAuth, customToken);
-  const fbUser = credential.user;
-
-  if (!fbUser || fbUser.uid !== expectedUid || !fbUser.uid.startsWith('usr_')) {
-    clearSyncSessionValidationState();
-    await signOut(targetAuth).catch(() => {});
-    throw new AuthFlowError('No se pudo confirmar la identidad esperada en Firebase Auth.', {
-      code: 'auth/invalid-custom-token',
-    });
-  }
-
-  const tokenResult = await fbUser.getIdTokenResult(true);
-  const claims = (tokenResult?.claims || {}) as Record<string, unknown>;
-  if (claims.provider !== 'nita_password' || claims.sessionEpoch !== expectedEpoch) {
-    clearSyncSessionValidationState();
-    await signOut(targetAuth).catch(() => {});
-    throw new AuthFlowError('Los claims de seguridad de la sesión no son válidos.', {
-      code: 'auth/invalid-custom-token',
-    });
-  }
-
-  setSyncSessionValidationState(fbUser.uid, true);
-  return fbUser;
 }
 
 /**
- * Registers a new user with username and password via Gen 2 Cloud Function `registerPasswordAccountFn`,
- * authenticates into Firebase Auth with the returned Custom Token, and validates claims.
+ * Registers a new user with username and password using native Firebase Authentication (Email/Password),
+ * mapping username deterministically to `<usernameLower>@users.nita.app` without requiring Cloud Functions.
  */
 export async function registerUserAccount(
   username: string,
@@ -378,57 +364,61 @@ export async function registerUserAccount(
   const usernameCheck = validateUsernameFormat(username);
   if (!usernameCheck.valid) {
     throw new AuthFlowError(usernameCheck.error || 'Nombre de usuario inválido.', {
-      code: 'functions/invalid-argument',
+      code: 'auth/invalid-email',
     });
   }
 
   const passwordCheck = validatePasswordFormat(password);
   if (!passwordCheck.valid) {
     throw new AuthFlowError(passwordCheck.error || 'Contraseña inválida.', {
-      code: 'functions/invalid-argument',
+      code: 'auth/weak-password',
     });
   }
 
   if (isDeviceOffline(deps)) {
     throw new AuthFlowError(
       'No hay conexión a internet. Conéctate para crear una cuenta o usa "Ingresar sin cuenta".',
-      { code: 'unavailable', isOfflineOrNetwork: true }
+      { code: 'auth/network-request-failed', isOfflineOrNetwork: true }
     );
   }
 
   const cleanUsername = username.trim();
+  const syntheticEmail = usernameToSyntheticEmail(cleanUsername);
+  const targetAuth = deps?.authInstance || auth;
+  await ensureTargetPersistence(deps);
 
-  let response: BackendAuthTokenResponse;
+  let fbUser: User;
   try {
-    response = await invokeBackendCallable<{ username: string; password: string }, BackendAuthTokenResponse>(
-      'registerPasswordAccountFn',
-      { username: cleanUsername, password },
-      deps
-    );
+    const createFn = deps?.createUserFn || createUserWithEmailAndPassword;
+    const credential = await createFn(targetAuth, syntheticEmail, password);
+    fbUser = credential.user;
   } catch (err) {
     throw mapAuthBackendError(err, 'register');
   }
 
-  try {
-    await signInAndVerifyCustomTokenSession(response.uid, response.sessionEpoch, response.customToken, deps);
-  } catch (err) {
-    throw mapAuthBackendError(err, 'register');
+  if (!fbUser || !fbUser.uid || fbUser.isAnonymous) {
+    throw new AuthFlowError('No se pudo crear la cuenta en Firebase Authentication.', {
+      code: 'auth/internal-error',
+    });
   }
 
-  const finalDisplayName =
-    typeof response.displayName === 'string' && response.displayName.trim()
-      ? response.displayName.trim()
-      : cleanUsername;
+  try {
+    const profileUpdater = deps?.updateProfileFn || updateProfile;
+    await profileUpdater(fbUser, { displayName: cleanUsername });
+  } catch {
+    // No abortar registro si la actualización opcional de displayName falla por red transitoria
+  }
+
+  setSyncSessionValidationState(fbUser.uid, true);
 
   const userData: CachedUserData = {
-    uid: response.uid,
-    displayName: finalDisplayName,
+    uid: fbUser.uid,
+    displayName: cleanUsername,
     email: null,
     photoURL: null,
     providerId: 'password',
-    sessionEpoch: response.sessionEpoch,
     providerData: [
-      { providerId: 'password', displayName: finalDisplayName, email: null, photoURL: null },
+      { providerId: 'password', displayName: cleanUsername, email: null, photoURL: null },
     ],
     isOfflineSession: false,
   };
@@ -438,9 +428,7 @@ export async function registerUserAccount(
 }
 
 /**
- * Signs in an existing user with username and password via Gen 2 Cloud Function `signInWithPasswordCustomTokenFn`
- * (including transparent server-side lazy migration for legacy SHA-256 / fallback accounts),
- * authenticates into Firebase Auth with the returned Custom Token, and validates claims.
+ * Signs in an existing user with username and password using native Firebase Authentication (Email/Password).
  */
 export async function signInUserAccount(
   username: string,
@@ -450,60 +438,65 @@ export async function signInUserAccount(
   const usernameCheck = validateUsernameFormat(username);
   if (!usernameCheck.valid) {
     throw new AuthFlowError(usernameCheck.error || 'Nombre de usuario inválido.', {
-      code: 'functions/invalid-argument',
+      code: 'auth/invalid-email',
     });
   }
   if (typeof password !== 'string' || !password) {
     throw new AuthFlowError('Por favor, ingresa tu contraseña.', {
-      code: 'functions/invalid-argument',
+      code: 'auth/invalid-credential',
     });
   }
   if (password.length > MAX_PASSWORD_LENGTH) {
     throw new AuthFlowError('La contraseña excede la longitud máxima permitida.', {
-      code: 'functions/invalid-argument',
+      code: 'auth/invalid-credential',
     });
   }
 
   if (isDeviceOffline(deps)) {
     throw new AuthFlowError(
       'No hay conexión a internet. Conéctate para iniciar sesión o usa "Ingresar sin cuenta".',
-      { code: 'unavailable', isOfflineOrNetwork: true }
+      { code: 'auth/network-request-failed', isOfflineOrNetwork: true }
     );
   }
 
   const cleanUsername = username.trim();
+  const syntheticEmail = usernameToSyntheticEmail(cleanUsername);
+  const targetAuth = deps?.authInstance || auth;
+  await ensureTargetPersistence(deps);
 
-  let response: BackendAuthTokenResponse;
+  let fbUser: User;
   try {
-    response = await invokeBackendCallable<{ username: string; password: string }, BackendAuthTokenResponse>(
-      'signInWithPasswordCustomTokenFn',
-      { username: cleanUsername, password },
-      deps
-    );
+    const signInFn = deps?.signInFn || signInWithEmailAndPassword;
+    const credential = await signInFn(targetAuth, syntheticEmail, password);
+    fbUser = credential.user;
   } catch (err) {
     throw mapAuthBackendError(err, 'signin');
   }
 
-  try {
-    await signInAndVerifyCustomTokenSession(response.uid, response.sessionEpoch, response.customToken, deps);
-  } catch (err) {
-    throw mapAuthBackendError(err, 'signin');
+  if (!fbUser || !fbUser.uid || fbUser.isAnonymous) {
+    throw new AuthFlowError('No se pudo validar la sesión en Firebase Authentication.', {
+      code: 'auth/internal-error',
+    });
   }
 
   const finalDisplayName =
-    typeof response.displayName === 'string' && response.displayName.trim()
-      ? response.displayName.trim()
-      : cleanUsername;
+    (typeof fbUser.displayName === 'string' && fbUser.displayName.trim()) || cleanUsername;
+
+  setSyncSessionValidationState(fbUser.uid, true);
 
   const userData: CachedUserData = {
-    uid: response.uid,
+    uid: fbUser.uid,
     displayName: finalDisplayName,
-    email: null,
+    email: isSyntheticNitaEmail(fbUser.email) ? null : fbUser.email ?? null,
     photoURL: null,
     providerId: 'password',
-    sessionEpoch: response.sessionEpoch,
     providerData: [
-      { providerId: 'password', displayName: finalDisplayName, email: null, photoURL: null },
+      {
+        providerId: 'password',
+        displayName: finalDisplayName,
+        email: isSyntheticNitaEmail(fbUser.email) ? null : fbUser.email ?? null,
+        photoURL: null,
+      },
     ],
     isOfflineSession: false,
   };
@@ -513,117 +506,132 @@ export async function signInUserAccount(
 }
 
 /**
- * Changes password for the currently signed-in `usr_*` user via `changePasswordFn`,
- * seamlessly re-authenticating this device with the new Custom Token (`sessionEpoch + 1`)
- * while all other devices have their refresh tokens revoked by the backend.
+ * Changes password for the currently signed-in Email/Password user via native Firebase Authentication
+ * (`reauthenticateWithCredential` + `updatePassword`), without requiring Cloud Functions.
  */
 export async function changeUserPassword(
   currentPassword: string,
   newPassword: string,
   deps?: AuthAccountDeps
-): Promise<{ uid: string; sessionEpoch: number }> {
+): Promise<{ uid: string }> {
   const targetAuth = deps?.authInstance || auth;
   const currentUser = targetAuth.currentUser;
 
-  if (!currentUser || !currentUser.uid.startsWith('usr_')) {
+  if (!currentUser) {
     throw new AuthFlowError('Debes iniciar sesión con una cuenta de usuario y contraseña NITA para cambiar tu clave.', {
-      code: 'functions/unauthenticated',
+      code: 'auth/user-token-expired',
       isSessionRevoked: true,
+    });
+  }
+
+  const hasPasswordProvider = Boolean(
+    currentUser.providerData?.some((p) => p.providerId === 'password') ||
+      isSyntheticNitaEmail(currentUser.email)
+  );
+  if (!hasPasswordProvider) {
+    throw new AuthFlowError('Esta operación solo está disponible para cuentas autenticadas con usuario y contraseña de NITA.', {
+      code: 'functions/permission-denied',
+      isSessionRevoked: false,
     });
   }
 
   if (typeof currentPassword !== 'string' || !currentPassword) {
     throw new AuthFlowError('Por favor, ingresa tu contraseña actual.', {
-      code: 'functions/invalid-argument',
+      code: 'auth/invalid-credential',
     });
   }
   if (currentPassword.length > MAX_PASSWORD_LENGTH) {
     throw new AuthFlowError('La contraseña actual excede la longitud máxima permitida.', {
-      code: 'functions/invalid-argument',
+      code: 'auth/invalid-credential',
     });
   }
 
   const newPassCheck = validatePasswordFormat(newPassword);
   if (!newPassCheck.valid) {
     throw new AuthFlowError(newPassCheck.error || 'La nueva contraseña no es válida.', {
-      code: 'functions/invalid-argument',
+      code: 'auth/weak-password',
     });
   }
 
   if (isDeviceOffline(deps)) {
     throw new AuthFlowError(
       'No hay conexión a internet. Necesitas conexión para cambiar tu contraseña.',
-      { code: 'unavailable', isOfflineOrNetwork: true }
+      { code: 'auth/network-request-failed', isOfflineOrNetwork: true }
     );
   }
 
-  // Refresh ID token before calling backend so revoked secondary sessions fail fast with explicit reauth error
+  const existingSession = getActiveSession();
+  const fallbackName =
+    (existingSession?.uid === currentUser.uid && existingSession.displayName) ||
+    currentUser.displayName ||
+    '';
+  const emailForReauth =
+    (typeof currentUser.email === 'string' && currentUser.email.trim()) ||
+    (fallbackName ? usernameToSyntheticEmail(fallbackName) : '');
+
+  if (!emailForReauth) {
+    throw new AuthFlowError('Tu sesión actual no tiene credenciales válidas para esta operación. Vuelve a iniciar sesión.', {
+      code: 'auth/user-token-expired',
+      isSessionRevoked: true,
+    });
+  }
+
   try {
-    const tokenResult = await currentUser.getIdTokenResult(true);
-    const claims = (tokenResult?.claims || {}) as Record<string, unknown>;
-    if (claims.provider !== 'nita_password' || !isValidPositiveEpoch(claims.sessionEpoch)) {
-      throw new AuthFlowError(
-        'Tu sesión actual no tiene credenciales válidas para esta operación. Vuelve a iniciar sesión.',
-        { code: 'auth/user-token-expired', isSessionRevoked: true }
-      );
+    if (deps?.reauthenticateFn) {
+      await deps.reauthenticateFn(currentUser, emailForReauth, currentPassword);
+    } else {
+      const cred = EmailAuthProvider.credential(emailForReauth, currentPassword);
+      await reauthenticateWithCredential(currentUser, cred);
+    }
+
+    const updatePassFn = deps?.updatePasswordFn || updatePassword;
+    await updatePassFn(currentUser, newPassword);
+
+    if (typeof currentUser.getIdToken === 'function') {
+      await currentUser.getIdToken(true).catch(() => {});
     }
   } catch (err) {
     throw mapAuthBackendError(err, 'change_password');
   }
 
-  let response: BackendChangePasswordResponse;
-  try {
-    response = await invokeBackendCallable<
-      { currentPassword: string; newPassword: string },
-      BackendChangePasswordResponse
-    >('changePasswordFn', { currentPassword, newPassword }, deps);
-  } catch (err) {
-    throw mapAuthBackendError(err, 'change_password');
-  }
-
-  try {
-    await signInAndVerifyCustomTokenSession(response.uid, response.sessionEpoch, response.customToken, deps);
-  } catch (err) {
-    throw mapAuthBackendError(err, 'change_password');
-  }
-
-  // Update lightweight display metadata preserving displayName
-  const existingSession = getActiveSession();
   const displayName =
-    (existingSession?.uid === response.uid && existingSession.displayName) ||
+    (existingSession?.uid === currentUser.uid && existingSession.displayName) ||
     currentUser.displayName ||
+    stripSyntheticEmailUsername(currentUser.email) ||
     'Usuario';
 
+  const visibleEmail = isSyntheticNitaEmail(currentUser.email) ? null : currentUser.email ?? null;
+
+  setSyncSessionValidationState(currentUser.uid, true);
+
   saveActiveSession({
-    uid: response.uid,
+    uid: currentUser.uid,
     displayName,
-    email: null,
+    email: visibleEmail,
     photoURL: null,
     providerId: 'password',
-    sessionEpoch: response.sessionEpoch,
-    providerData: [{ providerId: 'password', displayName, email: null, photoURL: null }],
+    providerData: [{ providerId: 'password', displayName, email: visibleEmail, photoURL: null }],
     isOfflineSession: false,
   });
 
   return {
-    uid: response.uid,
-    sessionEpoch: response.sessionEpoch,
+    uid: currentUser.uid,
   };
 }
 
 /**
- * Saves non-sensitive active session metadata in localStorage (never passwords, salts, hashes, or customTokens).
+ * Saves non-sensitive active session metadata in localStorage (never passwords, salts, hashes, or tokens).
  */
 export function saveActiveSession(user: CachedUserData | null): void {
   if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
   try {
-    // Clean up any legacy client-side credential cache containing old salts/hashes
     localStorage.removeItem(LEGACY_LOCAL_ACCOUNTS_KEY);
 
     if (user) {
+      const safeEmail = isSyntheticNitaEmail(user.email) ? null : user.email ?? null;
       const safeMetadata: CachedUserData = {
         uid: user.uid,
-        email: user.email ?? null,
+        email: safeEmail,
         displayName: user.displayName ?? null,
         photoURL: user.photoURL ?? null,
         providerId: user.providerId,

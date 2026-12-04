@@ -48,7 +48,6 @@ export const DueAlertBanner: React.FC<DueAlertBannerProps> = ({
   const now = new Date();
   const activeYear = year !== undefined && year !== null ? year : now.getFullYear();
   const activeMonth = month !== undefined && month !== null ? month : now.getMonth();
-  const activeDay = currentDay ?? now.getDate();
 
   useEffect(() => {
     setIsDismissedSession(false);
