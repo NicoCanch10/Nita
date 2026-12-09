@@ -64,6 +64,7 @@ import { CategoryManagerModal } from '../src/components/CategoryManagerModal';
 import { DailyExpensesSection } from '../src/components/DailyExpensesSection';
 import { ExtraIncomesSection } from '../src/components/ExtraIncomesSection';
 import { FixedExpensesSection } from '../src/components/FixedExpensesSection';
+import { MetricCards } from '../src/components/MetricCards';
 import { CategoryInfo, ExtraIncome } from '../src/types/budget';
 
 const noop = () => {};
@@ -229,15 +230,17 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
 
     const extraJar = calcStart.jars.find(j => j.number === 1)!;
     const week2Jar = calcStart.jars.find(j => j.number === 3)!;
-    // Sin ingreso extra (70.000 - 85.000 = -15.000 déficit). Con +25.000 queda 95.000 - 85.000 = +10.000 disponible
+    // El MONTO ASIGNADO (amount) no se modifica con ingresos extras; solo aumenta el saldo disponible (remaining).
+    // Sin ingreso extra (70.000 - 85.000 = -15.000 déficit). Con +25.000 queda 70.000 + 25.000 - 85.000 = +10.000 disponible
     assert.equal(extraJar.extraIncome, 12000);
-    assert.equal(extraJar.amount, 30000 + 12000);
+    assert.equal(extraJar.amount, 30000);
+    assert.equal(extraJar.remaining, 30000 + 12000);
     assert.equal(week2Jar.extraIncome, 25000);
-    assert.equal(week2Jar.amount, 70000 + 25000);
+    assert.equal(week2Jar.amount, 70000);
     assert.equal(week2Jar.remaining, 10000);
     assert.equal(calcStart.totalExtraIncome, 37000);
     const totalAssignedStart = calcStart.jars.reduce((s, j) => s + j.amount, 0);
-    assert.equal(totalAssignedStart, 310000 + 37000);
+    assert.equal(totalAssignedStart, 310000);
 
     // Con extraDaysPosition = 'end', el día 30 va a Días Extras (número 1, días 29..31)
     const calcEnd = calculateFiveJars(
@@ -254,7 +257,8 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
     const endExtraJar = calcEnd.jars.find(j => j.isExtraDaysJar)!;
     assert.equal(endExtraJar.number, 1);
     assert.equal(endExtraJar.extraIncome, 18000);
-    assert.equal(endExtraJar.amount, 30000 + 18000);
+    assert.equal(endExtraJar.amount, 30000);
+    assert.equal(endExtraJar.remaining, 30000 + 18000);
   });
 
   test('4. Almacenamiento y sincronización en nube conservan extraIncomes en parse, comparación, merge y tombstones', () => {
@@ -331,11 +335,11 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
     assert.ok(formatCurrency(7500, 'ARS').length > 0);
   });
 
-  test('5. Ingresos Extras tiene sus propias categorías predefinidas (Intereses, Venta, Regalo), permite crear nuevas y se aísla de Gastos', async () => {
+  test('5. Ingresos Extras tiene sus propias categorías predefinidas (Intereses, Venta, Regalo, Sueldo), permite crear nuevas y se aísla de Gastos', async () => {
     // a. Nombres exactos y distintos de DEFAULT_CATEGORIES
     assert.deepEqual(
       DEFAULT_EXTRA_INCOME_CATEGORIES.map((c) => c.label),
-      ['Intereses', 'Venta', 'Regalo']
+      ['Intereses', 'Venta', 'Regalo', 'Sueldo']
     );
     const expenseCatIds = new Set(DEFAULT_CATEGORIES.map((c) => c.id));
     for (const extraCat of DEFAULT_EXTRA_INCOME_CATEGORIES) {
@@ -346,14 +350,18 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
     assert.equal(getExtraIncomeCategoryInfo('extra_interest', DEFAULT_EXTRA_INCOME_CATEGORIES, 'es').label, 'Intereses');
     assert.equal(getExtraIncomeCategoryInfo('extra_sale', DEFAULT_EXTRA_INCOME_CATEGORIES, 'es').label, 'Venta');
     assert.equal(getExtraIncomeCategoryInfo('extra_gift', DEFAULT_EXTRA_INCOME_CATEGORIES, 'es').label, 'Regalo');
+    assert.equal(getExtraIncomeCategoryInfo('extra_salary', DEFAULT_EXTRA_INCOME_CATEGORIES, 'es').label, 'Sueldo');
     assert.equal(getExtraIncomeCategoryInfo('extra_interest', DEFAULT_EXTRA_INCOME_CATEGORIES, 'en').label, 'Interest');
+    assert.equal(getExtraIncomeCategoryInfo('extra_salary', DEFAULT_EXTRA_INCOME_CATEGORIES, 'en').label, 'Salary');
     assert.equal(getExtraIncomeCategoryInfo('extra_sale', DEFAULT_EXTRA_INCOME_CATEGORIES, 'pt').label, 'Venda');
+    assert.equal(getExtraIncomeCategoryInfo('extra_salary', DEFAULT_EXTRA_INCOME_CATEGORIES, 'pt').label, 'Salário');
     assert.equal(getExtraIncomeCategoryInfo('extra_gift', DEFAULT_EXTRA_INCOME_CATEGORIES, 'fr').label, 'Cadeau');
+    assert.equal(getExtraIncomeCategoryInfo('extra_salary', DEFAULT_EXTRA_INCOME_CATEGORIES, 'fr').label, 'Salaire');
 
     // Fallback ante categoría huérfana no muestra "Otros Gastos" ni ID crudo
     assert.equal(getExtraIncomeCategoryInfo('cat_borrada', DEFAULT_EXTRA_INCOME_CATEGORIES, 'es').label, 'Intereses');
 
-    // c. CategoryManagerModal para Ingresos Extras protege las 3 predefinidas y permite borrar las personalizadas
+    // c. CategoryManagerModal para Ingresos Extras protege las 4 predefinidas y permite borrar las personalizadas
     const customList: CategoryInfo[] = [
       ...DEFAULT_EXTRA_INCOME_CATEGORIES,
       { id: 'cat_bonus_1', label: 'Bono anual', color: '#16a34a', isCustom: true },
@@ -376,12 +384,13 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
     assert.ok(modalHtml.includes('Intereses'));
     assert.ok(modalHtml.includes('Venta'));
     assert.ok(modalHtml.includes('Regalo'));
+    assert.ok(modalHtml.includes('Sueldo'));
     assert.ok(modalHtml.includes('Bono anual'));
     assert.equal(modalHtml.includes('Vivienda y Alquiler'), false);
-    // Exactamente 1 botón de eliminar (solo la categoría personalizada 'Bono anual', no las 3 predefinidas)
+    // Exactamente 1 botón de eliminar (solo la categoría personalizada 'Bono anual', no las 4 predefinidas)
     assert.equal((modalHtml.match(/lucide-trash-2/g) || []).length, 1);
 
-    // ExtraIncomesSection renderiza las 3 predefinidas y la nueva personalizada en su filtro
+    // ExtraIncomesSection renderiza las 4 predefinidas y la nueva personalizada en su filtro
     const sectionHtml = renderToStaticMarkup(
       React.createElement(ExtraIncomesSection, {
         extraIncomes: [
@@ -404,6 +413,7 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
     assert.ok(sectionHtml.includes('Intereses'));
     assert.ok(sectionHtml.includes('Venta'));
     assert.ok(sectionHtml.includes('Regalo'));
+    assert.ok(sectionHtml.includes('Sueldo'));
     assert.ok(sectionHtml.includes('Bono anual'));
     assert.equal(sectionHtml.includes('Vivienda y Alquiler'), false);
 
@@ -416,16 +426,32 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
 
     assert.deepEqual(
       loadExtraIncomeCategories('user_extra_1', false).map((c) => c.label),
-      ['Intereses', 'Venta', 'Regalo']
+      ['Intereses', 'Venta', 'Regalo', 'Sueldo']
     );
+
+    // Usuarios existentes con lista previa de 3 categorías incorporan automáticamente Sueldo
+    saveExtraIncomeCategories(
+      [
+        { id: 'extra_interest', label: 'Intereses', color: '#0d9488' },
+        { id: 'extra_sale', label: 'Venta', color: '#0284c7' },
+        { id: 'extra_gift', label: 'Regalo', color: '#7c3aed' },
+      ],
+      'user_extra_legacy',
+      false
+    );
+    assert.deepEqual(
+      loadExtraIncomeCategories('user_extra_legacy', false).map((c) => c.label),
+      ['Intereses', 'Venta', 'Regalo', 'Sueldo']
+    );
+
     assert.equal(saveExtraIncomeCategories(customList, 'user_extra_1', false), true);
     assert.equal(verifyExtraIncomeCategoriesPersisted(customList, 'user_extra_1', false), true);
-    assert.equal(loadExtraIncomeCategories('user_extra_1', false).length, 4);
+    assert.equal(loadExtraIncomeCategories('user_extra_1', false).length, 5);
 
     // Categorías de gastos de este usuario permanecen intactas
     saveGlobalCategories(DEFAULT_CATEGORIES, 'user_extra_1', false);
     assert.equal(loadGlobalCategories('user_extra_1', false).length, DEFAULT_CATEGORIES.length);
-    assert.equal(loadExtraIncomeCategories('user_extra_1', false).length, 4);
+    assert.equal(loadExtraIncomeCategories('user_extra_1', false).length, 5);
 
     // e. Cola offline y sanitización Firestore para extraIncomeCategories
     const cleanedCustom = cleanExtraIncomeCategory({ id: 'cat_bonus_1', label: 'Bono anual', color: '#16a34a', isCustom: true });
@@ -447,7 +473,7 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
     assert.equal(flushRes.syncedCount, 1);
     assert.equal(flushRes.remainingCount, 0);
     assert.equal(uploaded.length, 1);
-    assert.equal(uploaded[0].length, 4);
+    assert.equal(uploaded[0].length, 5);
   });
 
   test('6. buildMonthFirestorePayload, snapshots, merge y reconcile preservan createdAt y sanitizan campos críticos', () => {
@@ -608,4 +634,160 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
     const syncContent = fs.readFileSync(path.resolve('src/services/budgetSyncService.ts'), 'utf8');
     assert.ok(syncContent.includes('getDocFromServer(monthDocRef)'), 'saveMonthToFirestore debe consultar servidor al reintentar permission-denied');
   });
+
+  test('8. Control de Ingresos Extras se ubica antes de Los 5 Frascos tanto en Vista Completa como en los menús de atajo rápido', () => {
+    const appContent = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+
+    const fullViewStart = appContent.indexOf("{activeTab === 'all' && (");
+    const jarsTabStart = appContent.indexOf("{activeTab === 'jars' && (");
+    assert.ok(fullViewStart !== -1 && jarsTabStart !== -1 && fullViewStart < jarsTabStart);
+
+    const fullViewBlock = appContent.slice(fullViewStart, jarsTabStart);
+    const extraInFullViewIdx = fullViewBlock.indexOf('<ExtraIncomesSection');
+    const jarsInFullViewIdx = fullViewBlock.indexOf('<FiveJarsSection');
+    assert.ok(extraInFullViewIdx !== -1 && jarsInFullViewIdx !== -1);
+    assert.ok(
+      extraInFullViewIdx < jarsInFullViewIdx,
+      'En Vista Completa, ExtraIncomesSection debe renderizarse antes de FiveJarsSection'
+    );
+
+    const topNavStart = appContent.indexOf('ref={desktopTabsRef}');
+    const topNavEnd = appContent.indexOf('{/* Sync Conflict Resolution Banner', topNavStart);
+    assert.ok(topNavStart !== -1 && topNavEnd !== -1);
+    const topNavBlock = appContent.slice(topNavStart, topNavEnd);
+    const topExtraIdx = topNavBlock.indexOf("handleSelectTab('extraIncomes')");
+    const topJarsIdx = topNavBlock.indexOf("handleSelectTab('jars')");
+    assert.ok(topExtraIdx !== -1 && topJarsIdx !== -1);
+    assert.ok(
+      topExtraIdx < topJarsIdx,
+      'En el menú de atajo superior, Ingresos Extras debe aparecer antes que Los 5 Frascos'
+    );
+
+    const mobileNavStart = appContent.indexOf('aria-label={t.mobileNavAria}');
+    assert.ok(mobileNavStart !== -1);
+    const mobileNavBlock = appContent.slice(mobileNavStart, mobileNavStart + 2500);
+    const mobileExtraIdx = mobileNavBlock.indexOf("handleSelectTab('extraIncomes')");
+    const mobileJarsIdx = mobileNavBlock.indexOf("handleSelectTab('jars')");
+    assert.ok(mobileExtraIdx !== -1 && mobileJarsIdx !== -1);
+    assert.ok(
+      mobileExtraIdx < mobileJarsIdx,
+      'En el menú inferior móvil, Ingresos Extras debe aparecer antes que Los 5 Frascos'
+    );
+  });
+
+  test('9. Selector de destino en ExtraIncomesSection (Frasco vs Ingreso Mensual), filtrado en calculateFiveJars y persistencia Firestore', () => {
+    // a. Modal de carga incluye el 4to recuadro con ambas opciones (Frasco de la semana / Ingreso Mensual)
+    const addModalHtml = renderToStaticMarkup(
+      React.createElement(ExtraIncomesSection, {
+        extraIncomes: [
+          { id: 'ei_jar', description: '', amount: 5000, category: 'extra_interest', date: '2026-10-12', impactTarget: 'jar' },
+          { id: 'ei_inc', description: '', amount: 25000, category: 'extra_sale', date: '2026-10-14', impactTarget: 'income' },
+        ],
+        categories: DEFAULT_EXTRA_INCOME_CATEGORIES,
+        currency: 'ARS',
+        month: 9,
+        year: 2026,
+        daysInMonth: 31,
+        extraDaysPosition: 'end',
+        language: 'es',
+        onAddExtraIncome: noop,
+        onDeleteExtraIncome: noop,
+        onUpdateExtraIncome: noop,
+        onAddCategory: noop,
+        onUpdateCategoryColor: noop,
+        onDeleteCategory: noop,
+        initialAddModalOpen: true,
+      })
+    );
+    assert.ok(addModalHtml.includes('data-testid="extra-income-impact-selector"'));
+    assert.ok(addModalHtml.includes('Impacta en'));
+    assert.ok(addModalHtml.includes('Frasco de la semana'));
+    assert.ok(addModalHtml.includes('Ingreso Mensual'));
+    assert.ok(addModalHtml.includes('data-testid="extra-income-impact-badge"'));
+
+    // b. calculateFiveJars sólo suma al frasco los ingresos con impactTarget 'jar' (o legacy undefined)
+    // y excluye los que van a 'income' para no duplicar con el ingreso mensual
+    const calc = calculateFiveJars(
+      2026,
+      9,
+      310000,
+      'remaining',
+      [],
+      'end',
+      undefined,
+      undefined,
+      [
+        { id: 'ei_legacy', description: '', amount: 5000, category: 'extra_interest', date: '2026-10-10' },
+        { id: 'ei_jar', description: '', amount: 10000, category: 'extra_sale', date: '2026-10-10', impactTarget: 'jar' },
+        { id: 'ei_income', description: '', amount: 50000, category: 'extra_gift', date: '2026-10-10', impactTarget: 'income' },
+      ]
+    );
+    const week2 = calc.jars.find(j => j.number === 3)!;
+    assert.equal(week2.extraIncome, 15000);
+    assert.equal(calc.totalExtraIncome, 15000);
+    assert.equal(week2.amount, 70000);
+    assert.equal(week2.remaining, 85000);
+
+    // c. Sanitización, parseo y comparación conservan impactTarget sin falsos positivos de conflicto en legacy
+    const cleanedIncome = cleanExtraIncome({ id: 'ei_inc', description: '', amount: 25000, category: 'extra_sale', date: '2026-10-14', impactTarget: 'income' });
+    const cleanedLegacy = cleanExtraIncome({ id: 'ei_leg', description: '', amount: 5000, category: 'extra_interest', date: '2026-10-10' });
+    assert.equal(cleanedIncome.impactTarget, 'income');
+    assert.equal(cleanedLegacy.impactTarget, 'jar');
+
+    const parsed = parseExtraIncomes([
+      { id: 'ei_inc', date: '2026-10-14', description: '', amount: 25000, category: 'extra_sale', impactTarget: 'income' },
+      { id: 'ei_bad', date: '2026-10-14', description: '', amount: 1000, category: 'extra_sale', impactTarget: 'invalid' },
+    ]);
+    assert.equal(parsed[0].impactTarget, 'income');
+    assert.equal(parsed[1].impactTarget, 'jar');
+
+    const freshA = createFreshMonthData(DEFAULT_CATEGORIES);
+    const legacyLocal = {
+      ...freshA,
+      extraIncomes: [{ id: 'ei_1', date: '2026-10-05', description: '', amount: 3000, category: 'extra_interest' }],
+    };
+    const sanitizedRemote = {
+      ...freshA,
+      extraIncomes: [{ id: 'ei_1', date: '2026-10-05', description: '', amount: 3000, category: 'extra_interest', impactTarget: 'jar' as const }],
+    };
+    assert.equal(areMonthDataEqual(legacyLocal, sanitizedRemote), true);
+
+    const changedTarget = {
+      ...freshA,
+      extraIncomes: [{ id: 'ei_1', date: '2026-10-05', description: '', amount: 3000, category: 'extra_interest', impactTarget: 'income' as const }],
+    };
+    assert.equal(areMonthDataEqual(sanitizedRemote, changedTarget), false);
+
+    // d. firestore.rules valida impactTarget en extraIncomes y App actualiza income automáticamente
+    const rulesContent = fs.readFileSync(path.resolve('firestore.rules'), 'utf8');
+    assert.ok(rulesContent.includes('isValidExtraIncomeItem'));
+    assert.ok(rulesContent.includes("'impactTarget'"));
+
+    const appContent = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+    assert.ok(appContent.includes("impactTarget === 'income'"));
+  });
+
+  test('10. Ingreso Neto Mensual es de sólo lectura en MetricCards y se carga únicamente desde Control de Ingresos Extras', () => {
+    const metricHtml = renderToStaticMarkup(
+      React.createElement(MetricCards, {
+        income: 450000,
+        savingsRate: 10,
+        onSavingsRateChange: noop,
+        currency: 'ARS',
+        language: 'es',
+        year: 2026,
+        month: 9,
+      })
+    );
+    assert.ok(metricHtml.includes('data-testid="net-income-readonly-display"'));
+    assert.ok(metricHtml.includes('Se carga desde Control de Ingresos Extras'));
+    assert.equal(metricHtml.includes('Haz clic en el número para modificar el ingreso neto mensual'), false);
+
+    const appContent = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+    assert.equal(appContent.includes('onIncomeChange='), false);
+    assert.equal(appContent.includes('handleIncomeChange'), false);
+  });
 });
+
+
+

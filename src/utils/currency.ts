@@ -193,6 +193,7 @@ export const DEFAULT_EXTRA_INCOME_CATEGORIES: CategoryInfo[] = [
   { id: 'extra_interest', label: 'Intereses', color: '#0d9488' },
   { id: 'extra_sale', label: 'Venta', color: '#0284c7' },
   { id: 'extra_gift', label: 'Regalo', color: '#7c3aed' },
+  { id: 'extra_salary', label: 'Sueldo', color: '#16a34a' },
 ];
 
 export const EXTRA_INCOME_CATEGORIES: Record<string, CategoryInfo> =
@@ -206,36 +207,51 @@ export const DEFAULT_EXTRA_INCOME_CATEGORY_TRANSLATIONS: Record<string, Record<s
     extra_interest: 'Interessos',
     extra_sale: 'Venda',
     extra_gift: 'Regal',
+    extra_salary: 'Sou',
   },
   en: {
     extra_interest: 'Interest',
     extra_sale: 'Sale',
     extra_gift: 'Gift',
+    extra_salary: 'Salary',
   },
   pt: {
     extra_interest: 'Juros',
     extra_sale: 'Venda',
     extra_gift: 'Presente',
+    extra_salary: 'Salário',
   },
   fr: {
     extra_interest: 'Intérêts',
     extra_sale: 'Vente',
     extra_gift: 'Cadeau',
+    extra_salary: 'Salaire',
   },
   it: {
     extra_interest: 'Interessi',
     extra_sale: 'Vendita',
     extra_gift: 'Regalo',
+    extra_salary: 'Stipendio',
   },
   de: {
     extra_interest: 'Zinsen',
     extra_sale: 'Verkauf',
     extra_gift: 'Geschenk',
+    extra_salary: 'Gehalt',
   },
 };
 
 export function normalizeDefaultExtraIncomeCategoryLabel(cat: CategoryInfo): CategoryInfo {
   return cat;
+}
+
+export function normalizeDefaultExtraIncomeCategories(categories: CategoryInfo[]): CategoryInfo[] {
+  const normalized = (categories || []).map(normalizeDefaultExtraIncomeCategoryLabel);
+  const existingIds = new Set(normalized.map((c) => c.id));
+  const missingDefaults = DEFAULT_EXTRA_INCOME_CATEGORIES
+    .filter((def) => !existingIds.has(def.id))
+    .map((def) => ({ ...def }));
+  return [...normalized, ...missingDefaults];
 }
 
 export function getExtraIncomeCategoryInfo(

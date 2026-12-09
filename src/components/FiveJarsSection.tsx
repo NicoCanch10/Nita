@@ -92,7 +92,7 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
     ? jars.slice(activeExceededIndex + 1).filter(j => j.daysCount > 0)
     : [];
   const isLastJar = activeExceededIndex >= 0 && subsequentJars.length === 0;
-  const excessDiff = activeExceededJar ? Math.max(0, activeExceededJar.spent - activeExceededJar.amount) : 0;
+  const excessDiff = activeExceededJar ? Math.max(0, -activeExceededJar.remaining) : 0;
 
   // Datos del siguiente mes por si es el último frasco
   const nextMonthIdx = month !== undefined ? (month === 11 ? 0 : month + 1) : 0;
@@ -117,7 +117,7 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
     const idx = jars.findIndex(j => j.number === targetJar.number);
     const subJars = jars.slice(idx + 1).filter(j => j.daysCount > 0);
     const last = subJars.length === 0;
-    const diff = Math.max(0, targetJar.spent - targetJar.amount);
+    const diff = Math.max(0, -targetJar.remaining);
 
     onAdjustExceededJar(
       targetJar.number,
@@ -148,16 +148,16 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
   };
 
   return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-6 shadow-xs space-y-5 transition-colors">
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-6 lg:p-4 xl:p-5 pc:p-6 shadow-xs space-y-5 lg:space-y-4 pc:space-y-5 transition-colors">
       
       {/* Header with Title and Extra Days Position Toggle */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 lg:gap-3 pc:gap-4 border-b border-slate-100 dark:border-slate-800 pb-5 lg:pb-4 pc:pb-5">
         <div className="flex items-center gap-3">
           <div className="p-2.5 bg-indigo-600 text-white rounded-xl shadow-xs shrink-0">
             <JarIcon className="w-5 h-5 text-white" />
           </div>
           <div>
-            <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+            <h2 className="text-base sm:text-lg lg:text-base xl:text-lg font-black text-slate-900 dark:text-white">
               {t.fiveJarsTitle}
             </h2>
           </div>
@@ -174,7 +174,7 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
               <button
                 type="button"
                 onClick={() => onExtraDaysPositionChange('start')}
-                className={`flex-1 sm:flex-initial min-w-0 px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg text-3xs sm:text-xs font-bold transition-all cursor-pointer text-center whitespace-nowrap ${
+                className={`flex-1 sm:flex-initial min-w-0 px-2 sm:px-3 lg:px-2.5 pc:px-3 py-1 sm:py-1.5 lg:py-1 pc:py-1.5 rounded-lg text-3xs sm:text-xs font-bold transition-all cursor-pointer text-center whitespace-nowrap ${
                   extraDaysPosition === 'start'
                     ? 'bg-white dark:bg-slate-900 text-indigo-900 dark:text-indigo-200 shadow-2xs font-extrabold'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -187,7 +187,7 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
               <button
                 type="button"
                 onClick={() => onExtraDaysPositionChange('end')}
-                className={`flex-1 sm:flex-initial min-w-0 px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg text-3xs sm:text-xs font-bold transition-all cursor-pointer text-center whitespace-nowrap ${
+                className={`flex-1 sm:flex-initial min-w-0 px-2 sm:px-3 lg:px-2.5 pc:px-3 py-1 sm:py-1.5 lg:py-1 pc:py-1.5 rounded-lg text-3xs sm:text-xs font-bold transition-all cursor-pointer text-center whitespace-nowrap ${
                   extraDaysPosition === 'end'
                     ? 'bg-white dark:bg-slate-900 text-indigo-900 dark:text-indigo-200 shadow-2xs font-extrabold'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -200,7 +200,7 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
             </div>
           )}
 
-          <div className="bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-100 dark:border-indigo-900 px-3.5 py-1.5 rounded-xl text-xs font-black text-indigo-700 dark:text-indigo-300 flex items-center justify-center sm:justify-start gap-1.5 w-full sm:w-auto shrink-0">
+          <div className="bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-100 dark:border-indigo-900 px-3.5 lg:px-3 pc:px-3.5 py-1.5 lg:py-1 pc:py-1.5 rounded-xl text-xs font-black text-indigo-700 dark:text-indigo-300 flex items-center justify-center sm:justify-start gap-1.5 w-full sm:w-auto shrink-0">
             <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
             <span>
               {t.variableExpenses}: {formatCurrency(monthlyRemaining + (remainingJars.totalExtraIncome || 0), currency)}
@@ -308,7 +308,7 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
                         : 'bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 hover:bg-amber-200'
                     }`}
                   >
-                    {j.title} (-{formatCurrency(j.spent - j.amount, currency)})
+                    {j.title} (-{formatCurrency(Math.abs(j.remaining), currency)})
                   </button>
                 ))}
               </div>
@@ -340,8 +340,8 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
         </div>
       )}
 
-      {/* The 5 Frascos Grid: Adaptable for Notebook and Desktop in 5 columns */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 sm:gap-4 lg:gap-2.5 xl:gap-4 animate-in fade-in duration-200">
+      {/* The 5 Frascos Grid: Adaptable for Notebook (1024px-1399px) and PC (1400px+) in 5 columns */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 sm:gap-4 lg:gap-2.5 xl:gap-3.5 pc:gap-4 animate-in fade-in duration-200">
         {jars.map((jar) => {
           const isCurrent =
             currentDay !== null &&
@@ -349,9 +349,10 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
             currentDay >= jar.startDay &&
             currentDay <= jar.endDay;
 
-          const pctUsed = jar.amount > 0 ? Math.round((jar.spent / jar.amount) * 100) : (jar.spent > 0 ? 100 : 0);
+          const jarAvailableTotal = jar.amount + (jar.extraIncome || 0);
+          const pctUsed = jarAvailableTotal > 0 ? Math.round((jar.spent / jarAvailableTotal) * 100) : (jar.spent > 0 ? 100 : 0);
           const roundedRemaining = Math.round(jar.remaining * 100) / 100;
-          const isZeroBalance = Math.abs(roundedRemaining) === 0 && (jar.spent > 0 || jar.amount === 0);
+          const isZeroBalance = Math.abs(roundedRemaining) === 0 && (jar.spent > 0 || jarAvailableTotal === 0);
           const isOverBudget = roundedRemaining < -0.005 && !isZeroBalance;
 
           // Si finalizó la duración del Frasco y sobra dinero, la leyenda dice SOBRANTE
@@ -363,7 +364,7 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
           return (
             <div
               key={jar.number}
-              className={`rounded-2xl border p-3.5 sm:p-4.5 lg:p-3 xl:p-5 flex flex-col justify-between transition-all min-h-[275px] sm:min-h-[295px] lg:min-h-[285px] xl:min-h-[300px] min-w-0 ${
+              className={`rounded-2xl border p-3.5 sm:p-4.5 lg:p-3 xl:p-4 pc:p-5 flex flex-col justify-between transition-all min-h-[275px] sm:min-h-[295px] lg:min-h-[245px] xl:min-h-[265px] pc:min-h-[300px] min-w-0 ${
                 isCurrent
                   ? 'bg-sky-50/25 dark:bg-sky-950/30 border-sky-500 dark:border-sky-400 ring-2 ring-sky-500/20 dark:ring-sky-400/40 shadow-xs'
                   : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
@@ -371,8 +372,8 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
             >
               <div>
                 {/* Header: Title and Badge */}
-                <div className="flex items-center justify-between mb-1.5 gap-1.5 min-h-7 flex-wrap">
-                  <span className={`text-sm font-black min-w-0 flex-1 leading-tight truncate ${
+                <div className="flex items-center justify-between mb-1.5 gap-1.5 min-h-7 lg:min-h-6 xl:min-h-7 flex-wrap">
+                  <span className={`text-sm lg:text-[13px] xl:text-sm font-black min-w-0 flex-1 leading-tight truncate ${
                     isCurrent 
                       ? 'text-sky-500 dark:text-sky-400' 
                       : 'text-slate-900 dark:text-white'
@@ -380,22 +381,22 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
                     {jar.title}
                   </span>
                   {isCurrent ? (
-                    <span className="text-3xs sm:text-xs font-extrabold text-sky-800 dark:text-sky-200 bg-sky-100 dark:bg-sky-900/80 px-2 py-0.5 rounded-md shrink-0 border border-sky-300 dark:border-sky-600 whitespace-nowrap">
+                    <span className="text-3xs sm:text-xs lg:text-[10px] xl:text-[11px] pc:text-xs font-extrabold text-sky-800 dark:text-sky-200 bg-sky-100 dark:bg-sky-900/80 px-2 lg:px-1.5 xl:px-2 py-0.5 rounded-md shrink-0 border border-sky-300 dark:border-sky-600 whitespace-nowrap">
                       {t.inProgress}
                     </span>
                   ) : jar.isExtraDaysJar ? (
-                    <span className="text-3xs sm:text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800/80 px-2 py-0.5 rounded-md shrink-0 whitespace-nowrap">
+                    <span className="text-3xs sm:text-xs lg:text-[10px] xl:text-[11px] pc:text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800/80 px-2 lg:px-1.5 xl:px-2 py-0.5 rounded-md shrink-0 whitespace-nowrap">
                       {jar.daysCount > 0 ? `${jar.daysCount} ${t.daysUnitPlural}` : `0 ${t.daysUnitPlural}`}
                     </span>
                   ) : (
-                    <span className="text-3xs sm:text-xs font-semibold text-slate-400 dark:text-slate-400 bg-slate-100 dark:bg-slate-800/80 px-2 py-0.5 rounded-md shrink-0 whitespace-nowrap">
+                    <span className="text-3xs sm:text-xs lg:text-[10px] xl:text-[11px] pc:text-xs font-semibold text-slate-400 dark:text-slate-400 bg-slate-100 dark:bg-slate-800/80 px-2 lg:px-1.5 xl:px-2 py-0.5 rounded-md shrink-0 whitespace-nowrap">
                       7 {t.daysUnitPlural}
                     </span>
                   )}
                 </div>
 
                 {/* Subtitle / Full Description */}
-                <div className="text-xs text-slate-500 dark:text-slate-400 mb-3 min-h-5 flex items-center leading-tight">
+                <div className="text-xs text-slate-500 dark:text-slate-400 mb-3 lg:mb-2 xl:mb-3 min-h-5 flex items-center leading-tight">
                   <span className="font-medium whitespace-normal line-clamp-1">{jar.subtitle}</span>
                 </div>
 
@@ -418,7 +419,7 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
                       ? t.leftover
                       : t.available}
                   </span>
-                  <p className="text-lg sm:text-xl lg:text-lg xl:text-2xl font-black tracking-tight tabular-nums h-8 flex items-center leading-none min-w-0">
+                  <p className="text-lg sm:text-xl lg:text-base xl:text-xl pc:text-2xl font-black tracking-tight tabular-nums h-8 lg:h-7 xl:h-8 flex items-center leading-none min-w-0">
                     <span className={`truncate ${
                       isOverBudget 
                         ? 'text-rose-600 dark:text-rose-400' 
@@ -432,10 +433,10 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
                 </div>
 
                 {/* Spending Progress Bar */}
-                <div className="mt-3.5 sm:mt-4 space-y-2">
-                  <div className="flex items-baseline justify-between text-2xs sm:text-xs min-h-7 leading-tight gap-1">
+                <div className="mt-3.5 sm:mt-4 lg:mt-2.5 xl:mt-3.5 space-y-2 lg:space-y-1.5 pc:space-y-2">
+                  <div className="flex items-baseline justify-between lg:flex-col lg:items-start lg:gap-0.5 lg:min-h-9 xl:flex-row xl:items-baseline xl:justify-between xl:min-h-7 text-2xs sm:text-xs leading-tight gap-1">
                     <span className="text-slate-500 dark:text-slate-400 shrink-0">{t.spent}</span>
-                    <span className={`font-bold tabular-nums text-right truncate ${isOverBudget ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-300'}`}>
+                    <span className={`font-bold tabular-nums text-right lg:text-left xl:text-right truncate max-w-full ${isOverBudget ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-300'}`}>
                       <span>{formatCurrency(jar.spent, currency)}</span>{' '}
                       <span className="text-xs font-semibold opacity-90 inline-block whitespace-nowrap">({pctUsed}%)</span>
                     </span>
@@ -465,7 +466,7 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
                     <div className="flex items-center justify-between text-2xs font-extrabold text-rose-700 dark:text-rose-300">
                       <span className="flex items-center gap-1">
                         <AlertTriangle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
-                        <span>{t.jarCardExcessLabel.replace('{amount}', formatCurrency(jar.spent - jar.amount, currency))}</span>
+                        <span>{t.jarCardExcessLabel.replace('{amount}', formatCurrency(Math.abs(jar.remaining), currency))}</span>
                       </span>
                     </div>
                     {onAdjustExceededJar && (
@@ -510,8 +511,8 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
               </div>
 
               {/* 2. MONTO ASIGNADO */}
-              <div className="mt-4 pt-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-sm h-8">
-                <span className="text-slate-500 dark:text-slate-400 text-xs font-medium">
+              <div className="mt-4 lg:mt-3 pc:mt-4 pt-3.5 lg:pt-2.5 pc:pt-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between lg:flex-col lg:items-start lg:gap-0.5 lg:h-auto xl:flex-row xl:items-center xl:justify-between xl:h-8 text-sm lg:text-xs xl:text-sm">
+                <span className="text-slate-500 dark:text-slate-400 text-[11px] xl:text-xs font-medium">
                   {t.assignedAmount}
                 </span>
                 <span className="font-extrabold text-slate-900 dark:text-white tabular-nums">

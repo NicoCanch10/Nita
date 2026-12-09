@@ -28,6 +28,7 @@ export interface Translations {
   confirmAmount: string;
   cancel: string;
   clickToEditIncome: string;
+  netIncomeManagedInExtraHint: string;
   variableExpenses: string;
   percentOfIncome: string;
   availableToDistribute: string;
@@ -136,6 +137,11 @@ export interface Translations {
   editExtraIncomeTooltip: string;
   deleteExtraIncomeTooltip: string;
   extraIncomeShortLabel: string;
+  extraIncomeImpactFieldLabel: string;
+  extraIncomeImpactJarLabel: string;
+  extraIncomeImpactIncomeLabel: string;
+  extraIncomeImpactJarHint: string;
+  extraIncomeImpactIncomeHint: string;
   
   // Due Alert Banner & Notifications
   alertDueTodayTitle: string;

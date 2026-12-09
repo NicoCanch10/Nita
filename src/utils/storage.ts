@@ -14,7 +14,7 @@ import {
   DEFAULT_EXTRA_INCOME_CATEGORIES,
   normalizeDefaultCategories,
   normalizeDefaultCategoryLabel,
-  normalizeDefaultExtraIncomeCategoryLabel,
+  normalizeDefaultExtraIncomeCategories,
 } from './currency';
 
 // Legacy keys to be kept untouched and protected from automatic migration
@@ -407,7 +407,7 @@ export function loadExtraIncomeCategories(
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map(normalizeDefaultExtraIncomeCategoryLabel);
+          return normalizeDefaultExtraIncomeCategories(parsed);
         }
       }
     }
@@ -1654,6 +1654,7 @@ export function mergeMonthData(target?: MonthData | null, source?: MonthData | n
           description: ei.description?.trim() ? ei.description : existing.description,
           amount: Number(ei.amount) > 0 ? Number(ei.amount) : existing.amount,
           category: ei.category || existing.category,
+          impactTarget: ei.impactTarget || existing.impactTarget,
         });
       }
     }

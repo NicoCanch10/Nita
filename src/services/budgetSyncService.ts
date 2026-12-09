@@ -20,6 +20,7 @@ import {
   FixedExpense,
   VariableExpense,
   ExtraIncome,
+  ExtraIncomeImpactTarget,
   getMonthKey
 } from '../types/budget';
 import { 
@@ -43,6 +44,7 @@ import {
   DEFAULT_CATEGORIES,
   normalizeDefaultCategoryLabel,
   normalizeDefaultExtraIncomeCategoryLabel,
+  normalizeDefaultExtraIncomeCategories,
 } from '../utils/currency';
 import { normalizeIsoDateToMonthBounds } from '../utils/calendar';
 
@@ -337,12 +339,16 @@ export function cleanExtraIncome(incomeItem: ExtraIncome | Record<string, any>):
   const normalizedDate = normalizeIsoDateToMonthBounds(cleanDate);
   cleanDate = normalizedDate || new Date().toISOString().split('T')[0];
 
+  const impactTarget: ExtraIncomeImpactTarget =
+    incomeItem.impactTarget === 'income' ? 'income' : 'jar';
+
   return {
     id: sanitizeEntityId(incomeItem.id, 'ei'),
     date: cleanDate,
     description: String(incomeItem.description || (incomeItem as any).name || '').trim().slice(0, 200),
     amount: toSafeNonNegativeNumber(incomeItem.amount),
     category: String(incomeItem.category || 'extra_interest').slice(0, 64),
+    impactTarget,
   };
 }
 
@@ -452,6 +458,7 @@ export function parseExtraIncomes(raw: unknown): ExtraIncome[] {
       description: String(ei.description || ''),
       amount: toSafeNonNegativeNumber(ei.amount),
       category: String(ei.category || 'extra_interest'),
+      impactTarget: ei.impactTarget === 'income' ? 'income' : 'jar',
     };
   });
 }
@@ -549,7 +556,8 @@ export function areMonthDataEqual(a: MonthData | null | undefined, b: MonthData 
       ae.date !== be.date ||
       ae.description !== be.description ||
       Number(ae.amount || 0) !== Number(be.amount || 0) ||
-      ae.category !== be.category
+      ae.category !== be.category ||
+      (ae.impactTarget ?? 'jar') !== (be.impactTarget ?? 'jar')
     ) {
       return false;
     }
@@ -1481,7 +1489,7 @@ export async function fetchExtraIncomeCategoriesFromFirestore(
     }
     const cData = catsSnap.data() as UserCategoriesDoc;
     if (cData && Array.isArray(cData.categories)) {
-      return cData.categories.map(normalizeDefaultExtraIncomeCategoryLabel);
+      return normalizeDefaultExtraIncomeCategories(cData.categories);
     }
     return null;
   } catch (error) {
@@ -1988,7 +1996,7 @@ export function handleExtraIncomeCategoriesSnapshot(
   if (docSnap.exists()) {
     const data = docSnap.data() as UserCategoriesDoc;
     if (data && Array.isArray(data.categories)) {
-      onCategoriesUpdate(data.categories.map(normalizeDefaultExtraIncomeCategoryLabel), fromCache);
+      onCategoriesUpdate(normalizeDefaultExtraIncomeCategories(data.categories), fromCache);
     }
   }
 }

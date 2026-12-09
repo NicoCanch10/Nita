@@ -150,6 +150,23 @@ service cloud.firestore {
         : false;
     }
 
+    function isValidExtraIncomeItem(i) {
+      return i is map
+        ? (i.id.matches('(?s)^.{1,64}$')
+          ? (i.amount >= 0
+            ? (i.category.matches('(?s)^.{0,64}$')
+              ? (i.date.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+                ? (i.keys().hasOnly(['id', 'amount', 'category', 'date', 'description', 'impactTarget'])
+                  ? (i.get('description', '').matches('(?s)^.{0,200}$')
+                    && i.get('impactTarget', 'jar') in ['jar', 'income'])
+                  : false)
+                : false)
+              : false)
+            : false)
+          : false)
+        : false;
+    }
+
     function areValidCategorySamples(l, checkDeep) {
       return isValidCategoryItem(l[0])
         ? (!checkDeep
@@ -197,8 +214,8 @@ service cloud.firestore {
     }
 
     function areValidExtraIncomeSamples(l, checkDeep) {
-      return isValidDatedItem(l[0])
-        ? (!checkDeep || l.size() <= 1 ? true : isValidDatedItem(l[l.size() - 1]))
+      return isValidExtraIncomeItem(l[0])
+        ? (!checkDeep || l.size() <= 1 ? true : isValidExtraIncomeItem(l[l.size() - 1]))
         : false;
     }
 

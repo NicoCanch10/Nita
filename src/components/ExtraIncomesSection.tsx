@@ -1,5 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { ExtraIncome, CurrencyCode, CategoryInfo } from '../types/budget';
+import {
+  ExtraIncome,
+  ExtraIncomeImpactTarget,
+  ExtraDaysPosition,
+  CurrencyCode,
+  CategoryInfo,
+} from '../types/budget';
 import {
   EXTRA_INCOME_CATEGORIES,
   CURRENCIES,
@@ -13,10 +19,12 @@ import {
 import {
   formatDateByLanguage,
   getTranslations,
+  getSyllableHyphenationLocale,
 } from '../utils/languages';
 import { CategoryManagerModal } from './CategoryManagerModal';
 import { MonthCalendarInput } from './MonthCalendarInput';
-import { normalizeIsoDateToMonthBounds } from '../utils/calendar';
+import { JarIcon } from './JarIcon';
+import { normalizeIsoDateToMonthBounds, findJarRangeForDate } from '../utils/calendar';
 import {
   Plus,
   Trash2,
@@ -27,6 +35,7 @@ import {
   Pencil,
   Check,
   X,
+  Wallet,
 } from 'lucide-react';
 
 interface ExtraIncomesSectionProps {
@@ -36,6 +45,7 @@ interface ExtraIncomesSectionProps {
   month: number;
   year: number;
   daysInMonth: number;
+  extraDaysPosition?: ExtraDaysPosition;
   language?: string;
   onAddExtraIncome: (income: Omit<ExtraIncome, 'id'>) => void;
   onDeleteExtraIncome: (id: string) => void;
@@ -54,6 +64,7 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
   month,
   year,
   daysInMonth,
+  extraDaysPosition = 'end',
   language = 'es',
   onAddExtraIncome,
   onDeleteExtraIncome,
@@ -65,6 +76,7 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
   initialAddModalOpen = false,
 }) => {
   const t = getTranslations(language);
+  const hyphenLocale = getSyllableHyphenationLocale(language);
 
   const getDefaultIncomeDate = (targetYear: number, targetMonth: number, maxDays: number): string => {
     const now = new Date();
@@ -86,6 +98,7 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState<string>(defaultCatId);
   const [date, setDate] = useState(() => getDefaultIncomeDate(year, month, daysInMonth));
+  const [impactTarget, setImpactTarget] = useState<ExtraIncomeImpactTarget>('jar');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
@@ -101,12 +114,14 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
   const [editAmount, setEditAmount] = useState<string>('');
   const [editCategory, setEditCategory] = useState<string>('');
   const [editDate, setEditDate] = useState<string>('');
+  const [editImpactTarget, setEditImpactTarget] = useState<ExtraIncomeImpactTarget>('jar');
 
   useEffect(() => {
     setDate(getDefaultIncomeDate(year, month, daysInMonth));
     setIsAddModalOpen(false);
     setEditingIncomeId(null);
     setAmount('');
+    setImpactTarget('jar');
   }, [year, month, daysInMonth]);
 
   useEffect(() => {
@@ -134,6 +149,7 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
   const handleOpenAddModal = () => {
     setAmount('');
     setDate(getDefaultIncomeDate(year, month, daysInMonth));
+    setImpactTarget('jar');
     if (categories.length > 0 && (!category || !categories.some((c) => c.id === category))) {
       setCategory(categories.find((c) => c.id === 'extra_interest')?.id || categories[0].id);
     }
@@ -144,6 +160,7 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
     setIsAddModalOpen(false);
     setAmount('');
     setDate(getDefaultIncomeDate(year, month, daysInMonth));
+    setImpactTarget('jar');
   };
 
   const currencyConfig = CURRENCIES[currency] || CURRENCIES.ARS;
@@ -177,6 +194,7 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
     );
     setEditCategory(incomeItem.category || defaultCatId);
     setEditDate(incomeItem.date || getDefaultIncomeDate(year, month, daysInMonth));
+    setEditImpactTarget(incomeItem.impactTarget === 'income' ? 'income' : 'jar');
   };
 
   const handleSaveEditIncome = (id: string) => {
@@ -190,6 +208,7 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
       amount: numAmount,
       category: editCategory || defaultCatId,
       date: effectiveDate,
+      impactTarget: editImpactTarget,
     });
     setEditingIncomeId(null);
   };
@@ -199,9 +218,18 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
     setEditAmount('');
     setEditCategory('');
     setEditDate('');
+    setEditImpactTarget('jar');
   };
 
   const currentCategoryInfo = getExtraIncomeCategoryInfo(category, categories, language);
+
+  const resolveJarHintForDate = (targetDate: string) => {
+    const matchedJar = findJarRangeForDate(targetDate, year, month, extraDaysPosition, {
+      extraDaysTitle: t.jarExtraDaysTitle,
+      weekPrefix: t.jarWeekPrefix,
+    });
+    return matchedJar ? matchedJar.title : t.extraIncomeImpactJarHint;
+  };
 
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -220,10 +248,12 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
       amount: numAmount,
       category: finalCategory,
       date: effectiveDate,
+      impactTarget,
     });
 
     setAmount('');
     setDate(getDefaultIncomeDate(year, month, daysInMonth));
+    setImpactTarget('jar');
     setIsAddModalOpen(false);
   };
 
@@ -255,7 +285,7 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-xs overflow-hidden transition-colors">
       {/* Header */}
-      <div className="p-4 sm:p-6 border-b border-slate-200 dark:border-slate-800 flex flex-col md:flex-row items-center md:justify-between text-center md:text-left gap-3 sm:gap-4">
+      <div className="p-4 sm:p-6 lg:px-5 lg:py-4 pc:p-6 border-b border-slate-200 dark:border-slate-800 flex flex-col md:flex-row items-center md:justify-between text-center md:text-left gap-3 sm:gap-4">
         <div className="flex flex-col sm:flex-row items-center justify-center md:justify-start gap-2.5 sm:gap-3 min-w-0 w-full md:w-auto md:flex-1">
           <div className="flex items-center justify-center md:justify-start gap-2 sm:gap-2.5 min-w-0 md:flex-1">
             <div className="p-2 bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 rounded-xl shrink-0">
@@ -314,7 +344,7 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="px-4 sm:px-6 py-3 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row lg:grid lg:grid-cols-[1fr_auto_1fr] items-stretch sm:items-center justify-between gap-3 lg:gap-4 text-xs">
+      <div className="px-4 sm:px-6 lg:px-5 pc:px-6 py-3 lg:py-2.5 pc:py-3 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row lg:grid lg:grid-cols-[1fr_auto_1fr] items-stretch sm:items-center justify-between gap-3 lg:gap-4 text-xs">
         {/* Category Filter */}
         <div className="flex items-center gap-2 w-full sm:w-auto shrink-0 lg:justify-self-start">
           <span className="text-slate-400 dark:text-slate-500 font-bold shrink-0">{t.filterAll}:</span>
@@ -339,7 +369,7 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
 
         {/* Search */}
         <div className="w-full sm:w-64 md:w-auto md:flex-1 md:flex md:justify-center lg:flex-none lg:justify-self-center">
-          <div className="relative w-full md:max-w-[225px] lg:w-64 lg:max-w-none xl:w-72">
+          <div className="relative w-full md:max-w-[225px] lg:w-56 lg:max-w-none xl:w-64 pc:w-72">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -355,14 +385,14 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
         <button
           type="button"
           onClick={handleOpenAddModal}
-          className="hidden md:inline-flex items-center justify-center bg-teal-600 hover:bg-teal-700 active:scale-[0.99] text-white text-xs sm:text-sm font-black tracking-wide py-2 px-6 md:min-w-[175px] lg:w-full lg:max-w-[270px] xl:max-w-[320px] rounded-xl transition-all shadow-sm cursor-pointer whitespace-nowrap shrink-0 lg:justify-self-end focus:outline-hidden focus:ring-2 focus:ring-teal-500/40"
+          className="hidden md:inline-flex items-center justify-center bg-teal-600 hover:bg-teal-700 active:scale-[0.99] text-white text-xs sm:text-sm font-black tracking-wide py-2 px-6 md:min-w-[175px] lg:w-full lg:max-w-[215px] xl:max-w-[260px] pc:max-w-[320px] rounded-xl transition-all shadow-sm cursor-pointer whitespace-nowrap shrink-0 lg:justify-self-end focus:outline-hidden focus:ring-2 focus:ring-teal-500/40"
         >
           <span>{t.addExpenseTriggerBtn}</span>
         </button>
       </div>
 
       {/* Extra Incomes List */}
-      <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-80 overflow-y-auto no-scrollbar">
+      <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-80 lg:max-h-64 xl:max-h-72 pc:max-h-80 overflow-y-auto no-scrollbar">
         {filteredIncomes.length === 0 ? (
           <div className="py-12 text-center px-4">
             <TrendingUp className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
@@ -376,17 +406,29 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
         ) : (
           filteredIncomes.map((incomeItem) => {
             const cat = getExtraIncomeCategoryInfo(incomeItem.category, categories, language);
+            const itemImpact: ExtraIncomeImpactTarget =
+              incomeItem.impactTarget === 'income' ? 'income' : 'jar';
+            const itemJarHint =
+              itemImpact === 'jar'
+                ? findJarRangeForDate(incomeItem.date, year, month, extraDaysPosition, {
+                    extraDaysTitle: t.jarExtraDaysTitle,
+                    weekPrefix: t.jarWeekPrefix,
+                  })?.title
+                : null;
 
             return (
               <div
                 key={incomeItem.id}
                 data-testid="extra-income-item"
-                className="px-4 py-4 sm:px-5 sm:py-4.5 flex items-center justify-between gap-3 sm:gap-4 hover:bg-slate-50/80 dark:hover:bg-slate-850/60 transition-colors"
+                className="px-4 py-4 sm:px-5 sm:py-4.5 lg:py-3 pc:py-4.5 flex items-center justify-between gap-3 sm:gap-4 hover:bg-slate-50/80 dark:hover:bg-slate-850/60 transition-colors"
               >
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <div className="min-w-0 flex-1 space-y-1.5">
                     {incomeItem.description && incomeItem.description.trim().length > 0 && (
-                      <p className="text-[15px] sm:text-base font-bold text-slate-900 dark:text-white leading-snug truncate">
+                      <p
+                        lang={hyphenLocale || undefined}
+                        className={`text-[15px] sm:text-base font-bold text-slate-900 dark:text-white leading-snug ${hyphenLocale ? 'whitespace-normal break-words hyphens-auto' : 'whitespace-normal'}`}
+                      >
                         {incomeItem.description}
                       </p>
                     )}
@@ -404,6 +446,26 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
                           style={{ backgroundColor: cat.color }}
                         />
                         {cat.label}
+                      </span>
+                      <span
+                        data-testid="extra-income-impact-badge"
+                        className={`font-semibold px-2 py-0.5 rounded-md text-[11px] sm:text-xs leading-tight border inline-flex items-center gap-1 ${
+                          itemImpact === 'income'
+                            ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800/80'
+                            : 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800/80'
+                        }`}
+                      >
+                        {itemImpact === 'income' ? (
+                          <>
+                            <Wallet className="w-3 h-3 shrink-0" />
+                            <span>{t.extraIncomeImpactIncomeLabel}</span>
+                          </>
+                        ) : (
+                          <>
+                            <JarIcon className="w-3 h-3 shrink-0" />
+                            <span>{itemJarHint || t.extraIncomeImpactJarLabel}</span>
+                          </>
+                        )}
                       </span>
                       <span aria-hidden="true" className="hidden sm:inline">
                         ·
@@ -543,6 +605,79 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
                   required
                 />
               </div>
+
+              {/* 4to recuadro: Destino del impacto (Frasco semanal o Ingreso Mensual) */}
+              <div className="sm:col-span-12 pt-1">
+                <label className="block text-3xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5">
+                  {t.extraIncomeImpactFieldLabel}
+                </label>
+                <div
+                  role="radiogroup"
+                  aria-label={t.extraIncomeImpactFieldLabel}
+                  data-testid="extra-income-impact-selector"
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={impactTarget === 'jar'}
+                    onClick={() => setImpactTarget('jar')}
+                    className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      impactTarget === 'jar'
+                        ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-500 dark:border-teal-500 text-teal-900 dark:text-teal-100 ring-1 ring-teal-500/30 shadow-2xs'
+                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                    }`}
+                  >
+                    <span
+                      className={`p-1.5 rounded-lg shrink-0 ${
+                        impactTarget === 'jar'
+                          ? 'bg-teal-600 text-white'
+                          : 'bg-slate-200/80 dark:bg-slate-700 text-indigo-600 dark:text-indigo-400'
+                      }`}
+                    >
+                      <JarIcon className="w-4 h-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-xs font-extrabold leading-tight">
+                        {t.extraIncomeImpactJarLabel}
+                      </span>
+                      <span className="block text-[11px] font-medium opacity-75 leading-tight mt-0.5">
+                        {resolveJarHintForDate(date)}
+                      </span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={impactTarget === 'income'}
+                    onClick={() => setImpactTarget('income')}
+                    className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      impactTarget === 'income'
+                        ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 dark:border-blue-500 text-blue-900 dark:text-blue-100 ring-1 ring-blue-500/30 shadow-2xs'
+                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                    }`}
+                  >
+                    <span
+                      className={`p-1.5 rounded-lg shrink-0 ${
+                        impactTarget === 'income'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-slate-200/80 dark:bg-slate-700 text-blue-600 dark:text-blue-400'
+                      }`}
+                    >
+                      <Wallet className="w-4 h-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-xs font-extrabold leading-tight">
+                        {t.extraIncomeImpactIncomeLabel}
+                      </span>
+                      <span className="block text-[11px] font-medium opacity-75 leading-tight mt-0.5">
+                        {t.extraIncomeImpactIncomeHint}
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -681,6 +816,79 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
                     accentColor="teal"
                     required
                   />
+                </div>
+
+                {/* 4to recuadro en edición: Destino del impacto */}
+                <div className="sm:col-span-12 pt-1">
+                  <label className="block text-3xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5">
+                    {t.extraIncomeImpactFieldLabel}
+                  </label>
+                  <div
+                    role="radiogroup"
+                    aria-label={t.extraIncomeImpactFieldLabel}
+                    data-testid="extra-income-edit-impact-selector"
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={editImpactTarget === 'jar'}
+                      onClick={() => setEditImpactTarget('jar')}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        editImpactTarget === 'jar'
+                          ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-500 dark:border-teal-500 text-teal-900 dark:text-teal-100 ring-1 ring-teal-500/30 shadow-2xs'
+                          : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                      }`}
+                    >
+                      <span
+                        className={`p-1.5 rounded-lg shrink-0 ${
+                          editImpactTarget === 'jar'
+                            ? 'bg-teal-600 text-white'
+                            : 'bg-slate-200/80 dark:bg-slate-700 text-indigo-600 dark:text-indigo-400'
+                        }`}
+                      >
+                        <JarIcon className="w-4 h-4" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-xs font-extrabold leading-tight">
+                          {t.extraIncomeImpactJarLabel}
+                        </span>
+                        <span className="block text-[11px] font-medium opacity-75 leading-tight mt-0.5">
+                          {resolveJarHintForDate(editDate)}
+                        </span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={editImpactTarget === 'income'}
+                      onClick={() => setEditImpactTarget('income')}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        editImpactTarget === 'income'
+                          ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 dark:border-blue-500 text-blue-900 dark:text-blue-100 ring-1 ring-blue-500/30 shadow-2xs'
+                          : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                      }`}
+                    >
+                      <span
+                        className={`p-1.5 rounded-lg shrink-0 ${
+                          editImpactTarget === 'income'
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-slate-200/80 dark:bg-slate-700 text-blue-600 dark:text-blue-400'
+                        }`}
+                      >
+                        <Wallet className="w-4 h-4" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-xs font-extrabold leading-tight">
+                          {t.extraIncomeImpactIncomeLabel}
+                        </span>
+                        <span className="block text-[11px] font-medium opacity-75 leading-tight mt-0.5">
+                          {t.extraIncomeImpactIncomeHint}
+                        </span>
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </div>
 

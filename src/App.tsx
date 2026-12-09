@@ -8,6 +8,7 @@ import {
   FixedExpense, 
   VariableExpense, 
   ExtraIncome,
+  ExtraIncomeImpactTarget,
   CurrencyCode, 
   CategoryInfo, 
   ExtraDaysPosition, 
@@ -66,7 +67,12 @@ import { DueAlertBanner } from './components/DueAlertBanner';
 import { OnboardingModal } from './components/OnboardingModal';
 import { JarIcon } from './components/JarIcon';
 import { DueDateAlertSettings, loadAlertSettings } from './utils/notifications';
-import { loadSelectedLanguage, saveSelectedLanguage, getTranslations } from './utils/languages';
+import {
+  loadSelectedLanguage,
+  saveSelectedLanguage,
+  getTranslations,
+  getSyllableHyphenationLocale,
+} from './utils/languages';
 import { formatCurrency } from './utils/currency';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AuthScreen } from './components/AuthScreen';
@@ -306,6 +312,12 @@ function MainApp() {
     const loadedLang = loadSelectedLanguage(scopedUid, isGuestMode);
     setLanguage(loadedLang);
   }, [user?.uid, isGuestMode]);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = getSyllableHyphenationLocale(language) || language || 'es';
+    }
+  }, [language]);
 
   // PWA update manager (localized to active UI language)
   const {
@@ -1660,11 +1672,6 @@ function MainApp() {
   }, [year, month, monthlyRemaining, variableExpenses, extraDaysPosition, activeMonthData.jarAdjustments, extraIncomes, t]);
 
   // Handlers for month-isolated state
-  const handleIncomeChange = (amount: number) => {
-    const safeAmount = Number.isFinite(amount) && amount >= 0 ? amount : 0;
-    updateActiveMonth(m => ({ ...m, income: safeAmount }));
-  };
-
   const handleSavingsRateChange = (rate: number) => {
     const finiteRate = Number.isFinite(rate) ? rate : 0;
     const clamped = Math.max(0, Math.min(100, finiteRate));
@@ -2318,11 +2325,14 @@ function MainApp() {
     const [incYear, incMonth] = cleanDate.split('-').map(Number);
     const targetKey = getMonthKey(incYear, incMonth - 1);
     const safeAmount = Number.isFinite(Number(extraIncome.amount)) && Number(extraIncome.amount) >= 0 ? Number(extraIncome.amount) : 0;
+    const impactTarget: ExtraIncomeImpactTarget =
+      extraIncome.impactTarget === 'income' ? 'income' : 'jar';
 
     const newExtraIncome: ExtraIncome = {
       ...extraIncome,
       amount: safeAmount,
       date: cleanDate,
+      impactTarget,
       id: `ei_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
     };
 
@@ -2334,6 +2344,10 @@ function MainApp() {
       targetKey,
       currentMonth => ({
         ...currentMonth,
+        income:
+          impactTarget === 'income'
+            ? Math.max(0, (Number(currentMonth.income) || 0) + safeAmount)
+            : currentMonth.income,
         extraIncomes: [...(currentMonth.extraIncomes || []), newExtraIncome],
       }),
       { targetYear: incYear, targetMonth: incMonth - 1 }
@@ -2344,10 +2358,18 @@ function MainApp() {
     deletedExtraIncomeIdsRef.current.set(`${currentKey}::${id}`, Date.now());
     pendingExtraIncomeIdsRef.current.delete(id);
 
-    mutateMonthData(currentKey, currentMonth => ({
-      ...currentMonth,
-      extraIncomes: (currentMonth.extraIncomes || []).filter(ei => ei.id !== id),
-    }));
+    mutateMonthData(currentKey, currentMonth => {
+      const existing = (currentMonth.extraIncomes || []).find(ei => ei.id === id);
+      const removedIncomeDelta =
+        existing && existing.impactTarget === 'income'
+          ? -(Number(existing.amount) || 0)
+          : 0;
+      return {
+        ...currentMonth,
+        income: Math.max(0, (Number(currentMonth.income) || 0) + removedIncomeDelta),
+        extraIncomes: (currentMonth.extraIncomes || []).filter(ei => ei.id !== id),
+      };
+    });
   };
 
   const handleUpdateExtraIncome = (id: string, updatedFields: Partial<ExtraIncome>) => {
@@ -2357,6 +2379,10 @@ function MainApp() {
     if (sanitizedFields.amount !== undefined) {
       const amt = Number(sanitizedFields.amount);
       sanitizedFields.amount = Number.isFinite(amt) && amt >= 0 ? amt : 0;
+    }
+    if (sanitizedFields.impactTarget !== undefined) {
+      sanitizedFields.impactTarget =
+        sanitizedFields.impactTarget === 'income' ? 'income' : 'jar';
     }
 
     const existing = (latestMonthsDataRef.current[currentKey]?.extraIncomes || []).find(ei => ei.id === id);
@@ -2373,19 +2399,33 @@ function MainApp() {
         deletedExtraIncomeIdsRef.current.delete(`${targetKey}::${id}`);
         deletedExtraIncomeIdsRef.current.delete(id);
         const updatedItem: ExtraIncome = { ...existing, ...sanitizedFields, date: normalizedDate };
+        const nextImpactTarget: ExtraIncomeImpactTarget =
+          updatedItem.impactTarget === 'income' ? 'income' : 'jar';
+        const nextIncomeAdd = nextImpactTarget === 'income' ? (Number(updatedItem.amount) || 0) : 0;
+
         mutateMonthData(
           currentKey,
-          currentMonth => ({
-            ...currentMonth,
-            extraIncomes: (currentMonth.extraIncomes || []).filter(ei => ei.id !== id),
-          }),
+          currentMonth => {
+            const currExisting = (currentMonth.extraIncomes || []).find(ei => ei.id === id) || existing;
+            const prevIncomeSub =
+              currExisting.impactTarget === 'income' ? (Number(currExisting.amount) || 0) : 0;
+            return {
+              ...currentMonth,
+              income: Math.max(0, (Number(currentMonth.income) || 0) - prevIncomeSub),
+              extraIncomes: (currentMonth.extraIncomes || []).filter(ei => ei.id !== id),
+            };
+          },
           {
             alsoUpdateKey: targetKey,
             alsoYear: incYear,
             alsoMonth: incMonth - 1,
             alsoUpdater: targetMonthData => ({
               ...targetMonthData,
-              extraIncomes: [...(targetMonthData.extraIncomes || []).filter(ei => ei.id !== id), updatedItem],
+              income: Math.max(0, (Number(targetMonthData.income) || 0) + nextIncomeAdd),
+              extraIncomes: [
+                ...(targetMonthData.extraIncomes || []).filter(ei => ei.id !== id),
+                { ...updatedItem, impactTarget: nextImpactTarget },
+              ],
             }),
           }
         );
@@ -2396,12 +2436,30 @@ function MainApp() {
     deletedExtraIncomeIdsRef.current.delete(`${currentKey}::${id}`);
     deletedExtraIncomeIdsRef.current.delete(id);
 
-    mutateMonthData(currentKey, currentMonth => ({
-      ...currentMonth,
-      extraIncomes: (currentMonth.extraIncomes || []).map(ei =>
-        ei.id === id ? { ...ei, ...sanitizedFields } : ei
-      ),
-    }));
+    mutateMonthData(currentKey, currentMonth => {
+      const currList = currentMonth.extraIncomes || [];
+      const currExisting = currList.find(ei => ei.id === id);
+      const oldContrib =
+        currExisting && currExisting.impactTarget === 'income'
+          ? (Number(currExisting.amount) || 0)
+          : 0;
+      const nextItem = currExisting
+        ? { ...currExisting, ...sanitizedFields }
+        : null;
+      const newContrib =
+        nextItem && nextItem.impactTarget === 'income'
+          ? (Number(nextItem.amount) || 0)
+          : 0;
+      const incomeDelta = newContrib - oldContrib;
+
+      return {
+        ...currentMonth,
+        income: Math.max(0, (Number(currentMonth.income) || 0) + incomeDelta),
+        extraIncomes: currList.map(ei =>
+          ei.id === id ? { ...ei, ...sanitizedFields } : ei
+        ),
+      };
+    });
   };
 
   // Optional manual helper: copy fixed expenses and categories from previous month
@@ -2520,20 +2578,20 @@ function MainApp() {
       </div>
 
       {/* Main Workspace */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-0 pb-28 sm:pb-6 space-y-6">
+      <main className="flex-1 max-w-7xl pc:max-w-[1400px] w-full mx-auto px-4 sm:px-6 lg:px-5 pc:px-8 pt-6 sm:pt-0 pb-28 sm:pb-6 space-y-6 lg:space-y-4 pc:space-y-6">
         
 
 
-        {/* Desktop Navigation Tabs Bar (Visible únicamente en pantallas medianas y de escritorio: sm en adelante, fija al desplazarse) */}
+        {/* Desktop & Notebook Navigation Tabs Bar (Visible únicamente en pantallas medianas y de escritorio: sm en adelante, fija al desplazarse) */}
         <div
           ref={desktopTabsRef}
           style={{ top: `${stickyHeaderHeight}px` }}
-          className="hidden sm:grid sm:grid-cols-3 lg:grid-cols-5 sm:sticky z-20 gap-1.5 p-1.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-t-0 border-slate-200 dark:border-slate-800 rounded-b-2xl w-full text-xs font-bold text-slate-600 dark:text-slate-300 shadow-sm transition-colors"
+          className="hidden sm:grid sm:grid-cols-3 lg:grid-cols-5 sm:sticky z-20 gap-1.5 p-1.5 lg:p-1 pc:p-1.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-t-0 border-slate-200 dark:border-slate-800 rounded-b-2xl w-full text-xs font-bold text-slate-600 dark:text-slate-300 shadow-sm transition-colors"
         >
           <button
             type="button"
             onClick={() => handleSelectTab('all')}
-            className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center ${
+            className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 lg:py-2 pc:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center ${
               activeTab === 'all'
                 ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs font-black'
                 : 'hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/60'
@@ -2545,8 +2603,21 @@ function MainApp() {
 
           <button
             type="button"
+            onClick={() => handleSelectTab('extraIncomes')}
+            className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 lg:py-2 pc:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center ${
+              activeTab === 'extraIncomes'
+                ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs font-black'
+                : 'hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/60'
+            }`}
+          >
+            <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+            <span className="truncate">{t.tabExtraIncomes}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => handleSelectTab('jars')}
-            className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center ${
+            className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 lg:py-2 pc:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center ${
               activeTab === 'jars'
                 ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs font-black'
                 : 'hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/60'
@@ -2559,7 +2630,7 @@ function MainApp() {
           <button
             type="button"
             onClick={() => handleSelectTab('fixed')}
-            className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center ${
+            className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 lg:py-2 pc:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center ${
               activeTab === 'fixed'
                 ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs font-black'
                 : 'hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/60'
@@ -2572,7 +2643,7 @@ function MainApp() {
           <button
             type="button"
             onClick={() => handleSelectTab('daily')}
-            className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center ${
+            className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 lg:py-2 pc:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center ${
               activeTab === 'daily'
                 ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs font-black'
                 : 'hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/60'
@@ -2580,19 +2651,6 @@ function MainApp() {
           >
             <ShoppingBag className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span className="truncate">{t.tabDaily}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleSelectTab('extraIncomes')}
-            className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center col-span-2 sm:col-span-1 ${
-              activeTab === 'extraIncomes'
-                ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs font-black'
-                : 'hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/60'
-            }`}
-          >
-            <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-            <span className="truncate">{t.tabExtraIncomes}</span>
           </button>
         </div>
 
@@ -2632,7 +2690,7 @@ function MainApp() {
         {/* View Layout Switcher */}
         <div ref={sectionStartRef}>
         {activeTab === 'all' && (
-          <div className="space-y-6">
+          <div className="space-y-6 lg:space-y-4 pc:space-y-6">
             {/* Urgent Due Dates Alert Banner (Visible exclusivamente en Vista Completa) */}
             <DueAlertBanner
               expenses={fixedExpenses}
@@ -2674,12 +2732,30 @@ function MainApp() {
             <MetricCards
               income={income}
               savingsRate={savingsRate}
-              onIncomeChange={handleIncomeChange}
               onSavingsRateChange={handleSavingsRateChange}
               currency={currency}
               language={language}
               year={year}
               month={month}
+            />
+
+            {/* Control de Ingresos Extras (Ubicado antes de la distribución en frascos) */}
+            <ExtraIncomesSection
+              extraIncomes={extraIncomes}
+              categories={extraIncomeCategories}
+              currency={currency}
+              month={month}
+              year={year}
+              daysInMonth={daysInMonth}
+              extraDaysPosition={extraDaysPosition}
+              language={language}
+              onAddExtraIncome={handleAddExtraIncome}
+              onDeleteExtraIncome={handleDeleteExtraIncome}
+              onUpdateExtraIncome={handleUpdateExtraIncome}
+              onAddCategory={handleAddExtraIncomeCategory}
+              onUpdateCategoryColor={handleUpdateExtraIncomeCategoryColor}
+              onUpdateCategoryLabel={handleUpdateExtraIncomeCategoryLabel}
+              onDeleteCategory={handleDeleteExtraIncomeCategory}
             />
 
             {/* The 5 Frascos Section */}
@@ -2736,24 +2812,6 @@ function MainApp() {
               onUpdateCategoryColor={handleUpdateCategoryColor}
               onUpdateCategoryLabel={handleUpdateCategoryLabel}
               onDeleteCategory={handleDeleteCategory}
-            />
-
-            {/* Control de Ingresos Extras (Por debajo de Consumos Diarios, Ancho Completo) */}
-            <ExtraIncomesSection
-              extraIncomes={extraIncomes}
-              categories={extraIncomeCategories}
-              currency={currency}
-              month={month}
-              year={year}
-              daysInMonth={daysInMonth}
-              language={language}
-              onAddExtraIncome={handleAddExtraIncome}
-              onDeleteExtraIncome={handleDeleteExtraIncome}
-              onUpdateExtraIncome={handleUpdateExtraIncome}
-              onAddCategory={handleAddExtraIncomeCategory}
-              onUpdateCategoryColor={handleUpdateExtraIncomeCategoryColor}
-              onUpdateCategoryLabel={handleUpdateExtraIncomeCategoryLabel}
-              onDeleteCategory={handleDeleteExtraIncomeCategory}
             />
           </div>
         )}
@@ -2832,6 +2890,7 @@ function MainApp() {
               month={month}
               year={year}
               daysInMonth={daysInMonth}
+              extraDaysPosition={extraDaysPosition}
               language={language}
               onAddExtraIncome={handleAddExtraIncome}
               onDeleteExtraIncome={handleDeleteExtraIncome}
@@ -2854,7 +2913,22 @@ function MainApp() {
         className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 px-4 py-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_20px_rgba(0,0,0,0.08)] dark:shadow-[0_-4px_20px_rgba(0,0,0,0.3)] transition-colors"
       >
         <div className="max-w-md mx-auto flex items-center justify-between gap-1">
-          {/* 1. A la izquierda: LOS 5 FRASCOS */}
+          {/* 1. A la izquierda: INGRESOS EXTRAS */}
+          <button
+            type="button"
+            onClick={() => handleSelectTab('extraIncomes')}
+            aria-label={t.tabExtraIncomes}
+            title={t.tabExtraIncomes}
+            className={`flex items-center justify-center w-11 h-11 rounded-2xl transition-all cursor-pointer active:scale-95 ${
+              activeTab === 'extraIncomes'
+                ? 'bg-teal-50 dark:bg-teal-950/70 border border-teal-200 dark:border-teal-800 shadow-xs scale-105'
+                : 'hover:bg-slate-100 dark:hover:bg-slate-800/60'
+            }`}
+          >
+            <TrendingUp className="w-5 h-5 shrink-0 text-teal-600 dark:text-teal-400" />
+          </button>
+
+          {/* 2. Seguido a eso: LOS 5 FRASCOS */}
           <button
             type="button"
             onClick={() => handleSelectTab('jars')}
@@ -2867,21 +2941,6 @@ function MainApp() {
             }`}
           >
             <JarIcon className="w-5 h-5 shrink-0 text-indigo-600 dark:text-indigo-400" />
-          </button>
-
-          {/* 2. Seguido a eso: GASTOS FIJOS */}
-          <button
-            type="button"
-            onClick={() => handleSelectTab('fixed')}
-            aria-label={t.tabFixed}
-            title={t.tabFixed}
-            className={`flex items-center justify-center w-11 h-11 rounded-2xl transition-all cursor-pointer active:scale-95 ${
-              activeTab === 'fixed'
-                ? 'bg-blue-50 dark:bg-blue-950/70 border border-blue-200 dark:border-blue-800 shadow-xs scale-105'
-                : 'hover:bg-slate-100 dark:hover:bg-slate-800/60'
-            }`}
-          >
-            <Receipt className="w-5 h-5 shrink-0 text-blue-600 dark:text-blue-400" />
           </button>
 
           {/* 3. En el medio (y un poco más grande en tamaño): VISTA COMPLETA */}
@@ -2899,7 +2958,22 @@ function MainApp() {
             <LayoutDashboard className="w-6 h-6 shrink-0 text-blue-600 dark:text-blue-400" />
           </button>
 
-          {/* 4. Seguido a eso: CONSUMOS DIARIOS */}
+          {/* 4. Seguido a eso: GASTOS FIJOS */}
+          <button
+            type="button"
+            onClick={() => handleSelectTab('fixed')}
+            aria-label={t.tabFixed}
+            title={t.tabFixed}
+            className={`flex items-center justify-center w-11 h-11 rounded-2xl transition-all cursor-pointer active:scale-95 ${
+              activeTab === 'fixed'
+                ? 'bg-blue-50 dark:bg-blue-950/70 border border-blue-200 dark:border-blue-800 shadow-xs scale-105'
+                : 'hover:bg-slate-100 dark:hover:bg-slate-800/60'
+            }`}
+          >
+            <Receipt className="w-5 h-5 shrink-0 text-blue-600 dark:text-blue-400" />
+          </button>
+
+          {/* 5. Por último: CONSUMOS DIARIOS */}
           <button
             type="button"
             onClick={() => handleSelectTab('daily')}
@@ -2912,21 +2986,6 @@ function MainApp() {
             }`}
           >
             <ShoppingBag className="w-5 h-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-          </button>
-
-          {/* 5. Por último: INGRESOS EXTRAS */}
-          <button
-            type="button"
-            onClick={() => handleSelectTab('extraIncomes')}
-            aria-label={t.tabExtraIncomes}
-            title={t.tabExtraIncomes}
-            className={`flex items-center justify-center w-11 h-11 rounded-2xl transition-all cursor-pointer active:scale-95 ${
-              activeTab === 'extraIncomes'
-                ? 'bg-teal-50 dark:bg-teal-950/70 border border-teal-200 dark:border-teal-800 shadow-xs scale-105'
-                : 'hover:bg-slate-100 dark:hover:bg-slate-800/60'
-            }`}
-          >
-            <TrendingUp className="w-5 h-5 shrink-0 text-teal-600 dark:text-teal-400" />
           </button>
         </div>
       </nav>

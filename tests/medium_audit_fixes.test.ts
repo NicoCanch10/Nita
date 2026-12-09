@@ -229,6 +229,10 @@ describe('NITA — Auditoría Severidad Media: Regresiones y Soluciones', () => 
 
     assert.ok(jarsHtml.includes(`+${formatCurrency(25000, 'ARS')} (${tEs.extraIncomeShortLabel})`));
     assert.ok(jarsHtml.includes(formatCurrency(335000, 'ARS')));
+    assert.ok(jarsHtml.includes(formatCurrency(70000, 'ARS')), 'MONTO ASIGNADO debe mantenerse en 70.000,00 sin alterarse por el ingreso extra');
+    assert.ok(jarsHtml.includes(formatCurrency(95000, 'ARS')), 'DISPONIBLE del frasco debe reflejar 95.000,00 (70.000 + 25.000)');
+    assert.equal(calc.jars[0].amount, 70000);
+    assert.equal(calc.jars[0].remaining, 95000);
   });
 
   test('6. DailyExpensesSection y FixedExpensesSection manejan categorías eliminadas y fechas/montos corruptos sin romperse', () => {

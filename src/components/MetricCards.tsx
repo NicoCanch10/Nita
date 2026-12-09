@@ -21,7 +21,7 @@ import {
 interface MetricCardsProps {
   income: number;
   savingsRate: number;
-  onIncomeChange: (amount: number) => void;
+  onIncomeChange?: (amount: number) => void;
   onSavingsRateChange: (rate: number) => void;
   currency: CurrencyCode;
   language?: string;
@@ -32,7 +32,6 @@ interface MetricCardsProps {
 export const MetricCards: React.FC<MetricCardsProps> = ({
   income,
   savingsRate,
-  onIncomeChange,
   onSavingsRateChange,
   currency,
   language = 'es',
@@ -44,8 +43,6 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
   const currencySymbol = currencyConfig.symbol || '$';
   const currencyDecimals = currencyConfig.decimals ?? 2;
   const decimalFactor = Math.pow(10, currencyDecimals);
-  const [isEditingIncome, setIsEditingIncome] = useState(false);
-  const [tempIncome, setTempIncome] = useState(() => formatAmountForInput(income, true, currencyDecimals));
   const [isEditingSavingsAmount, setIsEditingSavingsAmount] = useState(false);
   const [tempSavingsAmount, setTempSavingsAmount] = useState('');
 
@@ -65,7 +62,6 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
 
   // Close inline editors if user switches active month/year
   useEffect(() => {
-    setIsEditingIncome(false);
     setIsEditingSavingsAmount(false);
   }, [year, month]);
 
@@ -187,38 +183,12 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
     onSavingsRateChange(rate);
   };
 
-  const handleIncomeInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const inputEl = e.target;
-    const raw = inputEl.value;
-    const caret = inputEl.selectionStart;
-    const nextFormatted = formatAmountInputValue(raw, tempIncome, currencyDecimals);
-    const nextCaret = computeFormattedCaretIndex(raw, caret, nextFormatted);
-    setTempIncome(nextFormatted);
-    if (nextCaret !== null && typeof requestAnimationFrame !== 'undefined') {
-      requestAnimationFrame(() => {
-        if (document.activeElement === inputEl) {
-          inputEl.setSelectionRange(nextCaret, nextCaret);
-        }
-      });
-    }
-  };
-
-  const handleIncomeSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = tempIncome.trim();
-    const parsed = trimmed === '' ? 0 : parseAmountInput(trimmed);
-    if (!isNaN(parsed) && parsed >= 0) {
-      onIncomeChange(parsed);
-      setIsEditingIncome(false);
-    }
-  };
-
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 lg:grid lg:grid-cols-12 lg:gap-4 lg:space-y-0 lg:items-stretch pc:block pc:space-y-6">
       
-      {/* Primary KPI Card: INGRESO NETO MENSUAL (con edición) */}
-      <div>
-        <div className="bg-linear-to-br from-blue-700 via-blue-600 to-indigo-800 text-white px-5 py-7 sm:px-8 sm:py-10 min-h-[144px] sm:min-h-[180px] rounded-3xl shadow-sm relative overflow-hidden flex flex-col justify-center">
+      {/* Primary KPI Card: INGRESO NETO MENSUAL (sólo lectura; se carga únicamente desde Control de Ingresos Extras) */}
+      <div className="lg:col-span-5 lg:flex">
+        <div className="w-full bg-linear-to-br from-blue-700 via-blue-600 to-indigo-800 text-white px-5 py-7 sm:px-8 sm:py-10 lg:px-6 lg:py-5 pc:px-8 pc:py-10 min-h-[144px] sm:min-h-[180px] lg:min-h-[148px] pc:min-h-[180px] rounded-3xl shadow-sm relative overflow-hidden flex flex-col justify-center">
           <div className="relative z-10">
             
             {/* Header: Ingreso Neto Mensual Title */}
@@ -229,61 +199,15 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
               </span>
             </div>
 
-            {/* Income Amount Display or Inline Edit Form */}
-            {isEditingIncome ? (
-              <form onSubmit={handleIncomeSubmit} className="flex items-center gap-2 mt-2.5 sm:mt-2 w-full sm:max-w-sm">
-                <div className="flex items-center w-full bg-white border-2 border-white rounded-2xl sm:rounded-xl shadow-md">
-                  <span className="pl-3.5 pr-1 text-2xl sm:text-xl font-black text-slate-400 select-none shrink-0">
-                    {currencySymbol}
-                  </span>
-                  <input
-                    type="text"
-                    inputMode={currencyDecimals === 0 ? 'numeric' : 'decimal'}
-                    value={tempIncome}
-                    onChange={handleIncomeInputChange}
-                    onFocus={(e) => e.target.select()}
-                    autoFocus
-                    placeholder={t.incomePlaceholder}
-                    className="w-full min-w-0 bg-transparent text-slate-900 pr-3.5 py-2.5 sm:py-2 text-2xl sm:text-xl font-black focus:outline-hidden tabular-nums"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="p-3 sm:p-2.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-2xl sm:rounded-xl transition-colors cursor-pointer shrink-0 shadow-md"
-                  title={t.confirmAmount}
-                >
-                  <Check className="w-5 h-5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsEditingIncome(false)}
-                  className="p-3 sm:p-2.5 bg-white/20 hover:bg-white/30 text-white rounded-2xl sm:rounded-xl transition-colors cursor-pointer shrink-0"
-                  title={t.cancel}
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </form>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setTempIncome(formatAmountForInput(income, true, currencyDecimals));
-                  setIsEditingIncome(true);
-                }}
-                className="group w-full sm:w-auto flex items-center justify-between sm:justify-start gap-2 sm:gap-2.5 text-left cursor-pointer transition-all hover:opacity-95 mt-1 focus:outline-hidden max-w-full bg-white/15 sm:bg-transparent border border-white/25 sm:border-transparent rounded-2xl sm:rounded-none px-3 py-2.5 sm:p-0 shadow-xs sm:shadow-none"
-                title={t.clickToEditIncome}
-              >
-                <h3 className="text-[clamp(1.125rem,5.5vw,1.65rem)] leading-tight sm:text-4xl lg:text-5xl font-black tracking-tight tabular-nums group-hover:underline underline-offset-4 decoration-white/40 min-w-0 break-words sm:break-normal">
-                  {formatCurrency(income, currency)}
-                </h3>
-                <span className="p-1.5 sm:p-0 rounded-xl sm:rounded-none bg-white/20 sm:bg-transparent shrink-0">
-                  <Pencil
-                    aria-hidden="true"
-                    className="w-4 h-4 sm:w-5 sm:h-5 text-white sm:text-blue-100/80 sm:group-hover:text-white transition-colors"
-                  />
-                </span>
-              </button>
-            )}
+            {/* Read-only Income Display */}
+            <div data-testid="net-income-readonly-display" className="mt-1 max-w-full">
+              <h3 className="text-[clamp(1.125rem,5.5vw,1.65rem)] leading-tight sm:text-4xl lg:text-[1.85rem] xl:text-4xl pc:text-5xl font-black tracking-tight tabular-nums min-w-0 break-words sm:break-normal">
+                {formatCurrency(income, currency)}
+              </h3>
+              <p className="mt-2 text-[11px] sm:text-xs font-semibold text-blue-100/85 leading-snug">
+                {t.netIncomeManagedInExtraHint}
+              </p>
+            </div>
 
           </div>
 
@@ -292,22 +216,22 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
       </div>
 
       {/* Barra de AHORRO Reincorporada */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xs transition-colors space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-5">
+      <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-6 lg:p-4 xl:p-5 pc:p-6 shadow-xs transition-colors space-y-4 lg:space-y-3 pc:space-y-4 flex flex-col justify-between">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-5 lg:gap-3 pc:gap-5">
           <div className="flex items-center gap-2.5 sm:gap-3 sm:flex-initial min-w-0">
             <div className="p-2 sm:p-2.5 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 rounded-xl sm:rounded-2xl shadow-2xs shrink-0">
               <PiggyBank className="w-5 h-5" />
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap min-w-0">
-                <h4 className="text-base font-black text-slate-900 dark:text-white">
+                <h4 className="text-base lg:text-sm xl:text-base font-black text-slate-900 dark:text-white">
                   {t.savingsBarTitle}
                 </h4>
               </div>
             </div>
           </div>
 
-          <div className="w-full sm:flex-1 sm:min-w-[220px] text-center bg-emerald-50/70 dark:bg-emerald-950/30 px-4 py-2.5 rounded-2xl border border-emerald-100 dark:border-emerald-900/50 min-w-[110px] flex flex-col items-center justify-center">
+          <div className="w-full sm:flex-1 sm:min-w-[220px] lg:min-w-[200px] pc:min-w-[220px] text-center bg-emerald-50/70 dark:bg-emerald-950/30 px-4 py-2.5 lg:px-3 lg:py-2 pc:px-4 pc:py-2.5 rounded-2xl border border-emerald-100 dark:border-emerald-900/50 min-w-[110px] flex flex-col items-center justify-center">
             {isEditingSavingsAmount ? (
               <form onSubmit={handleSavingsAmountSubmit} className="w-full flex flex-col items-center gap-1.5">
                 <span className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 uppercase tracking-wider font-bold block text-center">
@@ -460,14 +384,14 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
           </div>
 
           {/* Quick preset buttons */}
-          <div className="flex items-center gap-1.5 flex-wrap pt-1">
+          <div className="flex items-center gap-1.5 lg:gap-1 xl:gap-1.5 flex-wrap pt-1 lg:pt-0.5 pc:pt-1">
             <span className="text-2xs text-slate-400 dark:text-slate-500 mr-1 font-semibold">{t.shortcuts}</span>
             {[0, 5, 10, 15, 20, 25, 30, 40, 50].map((rate) => (
               <button
                 key={rate}
                 type="button"
                 onClick={() => handlePresetClick(rate)}
-                className={`px-2.5 py-1 rounded-xl text-2xs font-bold transition-all cursor-pointer ${
+                className={`px-2.5 lg:px-2 xl:px-2.5 py-1 rounded-xl text-2xs font-bold transition-all cursor-pointer ${
                   Math.abs(localSavingsRate - rate) < 0.01
                     ? 'bg-emerald-600 text-white font-black shadow-xs ring-2 ring-emerald-500/30'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'

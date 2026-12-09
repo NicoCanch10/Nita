@@ -126,8 +126,8 @@ export const Header: React.FC<HeaderProps> = ({
     <div className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 transition-colors">
       {/* Banner de Modo Local cuando el usuario no ha iniciado sesión en este dispositivo */}
       {isGuestMode && (
-        <div className="bg-amber-500/10 dark:bg-amber-500/20 border-b border-amber-500/20 px-3 sm:px-6 py-2">
-          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
+        <div className="bg-amber-500/10 dark:bg-amber-500/20 border-b border-amber-500/20 px-3 sm:px-6 lg:px-5 pc:px-8 py-2 lg:py-1.5 pc:py-2">
+          <div className="max-w-7xl pc:max-w-[1400px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 text-xs text-center sm:text-left">
               <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-amber-500 text-white font-black text-3xs shrink-0">!</span>
               <span>
@@ -146,12 +146,12 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       )}
 
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3">
+      <div className="max-w-7xl pc:max-w-[1400px] mx-auto px-3 sm:px-6 lg:px-5 pc:px-8 py-2.5 sm:py-3 lg:py-2 pc:py-3">
         <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1.5 sm:flex sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           
           {/* Brand & Wordmark */}
           <div className="contents sm:flex sm:items-center sm:gap-3 sm:min-w-0">
-            <div className="row-span-2 w-[60px] h-[60px] sm:row-span-1 sm:w-11 sm:h-11 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white shadow-xs shrink-0 flex items-center justify-center p-0.5">
+            <div className="row-span-2 w-[60px] h-[60px] sm:row-span-1 sm:w-11 sm:h-11 lg:w-10 lg:h-10 pc:w-11 pc:h-11 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white shadow-xs shrink-0 flex items-center justify-center p-0.5">
               <img 
                 src="/nita-logo.jpg" 
                 alt="Logo NITA" 
@@ -159,7 +159,7 @@ export const Header: React.FC<HeaderProps> = ({
               />
             </div>
             <div className="col-start-2 row-start-1 min-w-0">
-              <span className="text-sm sm:text-base lg:text-lg font-extrabold text-slate-900 dark:text-white block leading-snug py-0.5 truncate">
+              <span className="text-sm sm:text-base lg:text-base pc:text-lg font-extrabold text-slate-900 dark:text-white block leading-snug py-0.5 truncate">
                 {headerGreeting}
               </span>
             </div>

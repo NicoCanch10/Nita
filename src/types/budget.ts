@@ -49,12 +49,15 @@ export interface VariableExpense {
   category: ExpenseCategory;
 }
 
+export type ExtraIncomeImpactTarget = 'jar' | 'income';
+
 export interface ExtraIncome {
   id: string;
   date: string; // YYYY-MM-DD
   description: string;
   amount: number;
   category: ExpenseCategory;
+  impactTarget?: ExtraIncomeImpactTarget;
 }
 
 export type ExpenseCategory = string;
@@ -102,10 +105,10 @@ export interface Frasco {
   endDay: number;
   daysCount: number;
   formulaDescription: string; // "(Ingreso / 31) × 3" o "(Ingreso - Frasco 1) / 4"
-  amount: number; // monto asignado exacto con centavos (incluye ingresos extras)
+  amount: number; // monto asignado exacto con centavos (no se modifica con ingresos extras)
   spent: number; // consumos registrados en este período
-  extraIncome?: number; // ingresos extras sumados en este período
-  remaining: number; // amount - spent
+  extraIncome?: number; // ingresos extras sumados al saldo disponible en este período
+  remaining: number; // amount + extraIncome - spent
   isExtraDaysJar: boolean;
   adjustment?: number; // Ajuste por redistribución (+ por exceso propio o - por redistribución)
   baseAmount?: number; // Monto base previo al ajuste

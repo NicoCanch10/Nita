@@ -281,7 +281,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
             </button>
           </div>
 
-          <div className="p-4 space-y-4 text-xs max-h-[78vh] overflow-y-auto no-scrollbar pb-12">
+          <div className="p-4 space-y-4 text-xs max-h-[78vh] lg:max-h-[70vh] pc:max-h-[78vh] overflow-y-auto no-scrollbar pb-12">
             
             {/* 1. Modo Oscuro vs Modo Blanco (Luna y Sol) */}
             <div className="space-y-2">

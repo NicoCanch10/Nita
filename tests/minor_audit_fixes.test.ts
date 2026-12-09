@@ -224,12 +224,12 @@ describe('NITA — Auditoría Severidad Menor: Soluciones y Verificación', () =
 
     const week1Jar = calc.jars.find(j => j.number === 2)!;
     assert.equal(week1Jar.extraIncome, 15000);
-    assert.equal(week1Jar.amount, 85000); // 70.000 base + 15.000 extra
+    assert.equal(week1Jar.amount, 70000); // MONTO ASIGNADO permanece invariable en 70.000
     assert.equal(week1Jar.spent, 20000);
-    assert.equal(week1Jar.remaining, 65000); // 85.000 - 20.000
+    assert.equal(week1Jar.remaining, 65000); // 70.000 + 15.000 extra - 20.000 gastado
     assert.equal(calc.totalExtraIncome, 15000);
     const totalAssigned = calc.jars.reduce((sum, j) => sum + j.amount, 0);
-    assert.equal(totalAssigned, 325000);
+    assert.equal(totalAssigned, 310000);
   });
 
   test('9. Diagnóstico de Salud Financiera fue eliminado y App monta ExtraIncomesSection con year/month en ambas vistas', () => {

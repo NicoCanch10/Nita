@@ -105,6 +105,27 @@ export function getMonthJarRanges(
   ];
 }
 
+export function findJarRangeForDate(
+  dateStr: string,
+  fallbackYear: number,
+  fallbackMonth: number,
+  extraDaysPosition: ExtraDaysPosition = 'end',
+  labels?: {
+    extraDaysTitle?: string;
+    weekPrefix?: string;
+  }
+): MonthJarRange | null {
+  const normalized = normalizeIsoDateToMonthBounds(dateStr);
+  if (!normalized) return null;
+  const [y, m, d] = normalized.split('-').map(Number);
+  const targetYear = Number.isFinite(y) ? y : fallbackYear;
+  const targetMonth = Number.isFinite(m) ? m - 1 : fallbackMonth;
+  const ranges = getMonthJarRanges(targetYear, targetMonth, extraDaysPosition, labels);
+  return (
+    ranges.find(r => r.daysCount > 0 && r.startDay > 0 && d >= r.startDay && d <= r.endDay) || null
+  );
+}
+
 export function hasOverbudgetJarAdjustments(jarAdjustments?: Record<number, number>): boolean {
   if (!jarAdjustments) return false;
   return [1, 2, 3, 4, 5].some(num => Math.abs(Number(jarAdjustments[num]) || 0) > 0.005);
@@ -387,15 +408,20 @@ export function calculateFiveJars(
       }, 0);
   };
 
+  const jarExtraIncomes = Array.isArray(extraIncomes)
+    ? extraIncomes.filter(ei => ei && (ei.impactTarget ?? 'jar') === 'jar')
+    : [];
+
   const ranges = getMonthJarRanges(year, month, extraDaysPosition, labels);
   const jars: Frasco[] = ranges.map(range => {
     const spent = helperFilterAmount(variableExpenses, range.startDay, range.endDay);
-    const extraIncome = helperFilterAmount(extraIncomes, range.startDay, range.endDay);
+    const extraIncome = helperFilterAmount(jarExtraIncomes, range.startDay, range.endDay);
     const overbudgetAdj = (jarAdjustments && jarAdjustments[range.number]) || 0;
     const fixedExpenseAdj =
       (jarAdjustments && jarAdjustments[FIXED_EXPENSE_JAR_OFFSET_KEY_BASE + range.number]) || 0;
     const jarBaseAmount = range.isExtraDaysJar ? jar1Amount : weeklyJarAmount;
-    const effectiveAmount = Math.max(0, jarBaseAmount + fixedExpenseAdj + overbudgetAdj + extraIncome);
+    const assignedAmount = Math.max(0, jarBaseAmount + fixedExpenseAdj + overbudgetAdj);
+    const availableWithExtra = assignedAmount + extraIncome;
 
     return {
       number: range.number,
@@ -413,10 +439,10 @@ export function calculateFiveJars(
                 .replace('{extraDays}', String(extraDays))
             : noExtraDaysFormulaText)
         : weeklyJarFormulaText,
-      amount: effectiveAmount,
+      amount: assignedAmount,
       spent,
       extraIncome,
-      remaining: effectiveAmount - spent,
+      remaining: availableWithExtra - spent,
       isExtraDaysJar: range.isExtraDaysJar,
       adjustment: overbudgetAdj,
       baseAmount: jarBaseAmount,

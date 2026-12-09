@@ -96,3 +96,19 @@ export function formatNumericDateByLanguage(dateString: string, language: string
   }
   return `${day}/${month}/${year}`;
 }
+
+const SYLLABLE_HYPHENATION_LOCALES: Record<string, string> = {
+  es: 'es',
+  ca: 'ca',
+  en: 'en-US',
+  pt: 'pt',
+  fr: 'fr',
+  it: 'it',
+  de: 'de',
+};
+
+export function getSyllableHyphenationLocale(language: string = 'es'): string | null {
+  const normalized = String(language || '').trim().toLowerCase().split(/[-_]/)[0];
+  return SYLLABLE_HYPHENATION_LOCALES[normalized] ?? null;
+}
+
