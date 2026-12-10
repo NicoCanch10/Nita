@@ -3,7 +3,6 @@ import {
   getAuth, 
   GoogleAuthProvider,
   signInWithPopup,
-  signInWithCustomToken,
   signOut, 
   User,
   setPersistence,
@@ -23,11 +22,6 @@ import {
   Firestore,
   connectFirestoreEmulator
 } from 'firebase/firestore';
-import {
-  getFunctions,
-  connectFunctionsEmulator,
-  Functions
-} from 'firebase/functions';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { clearSyncSessionValidationState } from './syncSessionGate';
 
@@ -114,18 +108,12 @@ try {
 
 export const db = firestoreDb;
 
-// Initialize Cloud Functions Gen 2 instance in us-central1
-export const FUNCTIONS_REGION = 'us-central1';
-export const functions: Functions = getFunctions(app, FUNCTIONS_REGION);
-
 let emulatorsConnected = false;
 
 export interface FirebaseEmulatorConfig {
   authUrl?: string;
   firestoreHost?: string;
   firestorePort?: number;
-  functionsHost?: string;
-  functionsPort?: number;
 }
 
 /**
@@ -139,8 +127,6 @@ export function connectFirebaseEmulators(config?: FirebaseEmulatorConfig): void 
   const authUrl = config?.authUrl || 'http://127.0.0.1:9099';
   const firestoreHost = config?.firestoreHost || '127.0.0.1';
   const firestorePort = config?.firestorePort ?? 8080;
-  const functionsHost = config?.functionsHost || '127.0.0.1';
-  const functionsPort = config?.functionsPort ?? 5001;
 
   try {
     connectAuthEmulator(auth, authUrl, { disableWarnings: true });
@@ -149,11 +135,6 @@ export function connectFirebaseEmulators(config?: FirebaseEmulatorConfig): void 
   }
   try {
     connectFirestoreEmulator(db, firestoreHost, firestorePort);
-  } catch {
-    // Already connected
-  }
-  try {
-    connectFunctionsEmulator(functions, functionsHost, functionsPort);
   } catch {
     // Already connected
   }
@@ -170,18 +151,11 @@ if (useEmulatorsEnv) {
     '127.0.0.1',
     8080
   );
-  const fnTarget = parseHostPort(
-    viteEnv?.VITE_FUNCTIONS_EMULATOR_HOST || nodeEnv?.FUNCTIONS_EMULATOR_HOST,
-    '127.0.0.1',
-    5001
-  );
   const authHost = viteEnv?.VITE_AUTH_EMULATOR_HOST || nodeEnv?.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099';
   connectFirebaseEmulators({
     authUrl: authHost.startsWith('http') ? authHost : `http://${authHost}`,
     firestoreHost: fsTarget.host,
     firestorePort: fsTarget.port,
-    functionsHost: fnTarget.host,
-    functionsPort: fnTarget.port,
   });
 }
 
@@ -297,12 +271,6 @@ googleProvider.setCustomParameters({
 export async function signInWithGoogle(): Promise<User> {
   await ensureAuthPersistence();
   const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
-}
-
-export async function signInWithFirebaseCustomToken(customToken: string): Promise<User> {
-  await ensureAuthPersistence();
-  const result = await signInWithCustomToken(auth, customToken);
   return result.user;
 }
 

@@ -1,5 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { FixedExpensesSection } from '../src/components/FixedExpensesSection';
@@ -217,4 +219,66 @@ describe('NITA — Simplificación de botones CARGAR + y modal de carga en Gasto
     const caret = computeFormattedCaretIndex('1.0500', 4, '10.500');
     assert.equal(caret, 4);
   });
+
+  test('6. El punto (.) funciona como coma (,) para decimales en todos los dispositivos sin romper borrado ni miles', () => {
+    // Escritura paso a paso con '.' hasta 10.325,24 (como teclado móvil o pad numérico de PC/Notebook)
+    let val = '';
+    for (const ch of ['1', '0', '3', '2', '5', '.', '2', '4']) {
+      const raw = val + ch;
+      const next = formatAmountInputValue(raw, val);
+      const nextCaret = computeFormattedCaretIndex(raw, raw.length, next, val);
+      assert.equal(nextCaret, next.length);
+      val = next;
+    }
+    assert.equal(val, '10.325,24');
+    assert.equal(parseAmountInput(val), 10325.24);
+
+    // Punto inicial desde vacío -> "0," con cursor después de la coma (índice 2) -> "0,75"
+    val = formatAmountInputValue('.', '');
+    assert.equal(val, '0,');
+    assert.equal(computeFormattedCaretIndex('.', 1, val, ''), 2);
+    assert.equal(computeFormattedCaretIndex(',', 1, '0,', ''), 2);
+    val = formatAmountInputValue(val + '7', val);
+    val = formatAmountInputValue(val + '5', val);
+    assert.equal(val, '0,75');
+    assert.equal(parseAmountInput(val), 0.75);
+
+    // Punto luego de un entero con separador de miles ("1.000" + "." -> "1.000," -> "1.000,5")
+    const withDotAfterThousands = formatAmountInputValue('1.000.', '1.000');
+    assert.equal(withDotAfterThousands, '1.000,');
+    assert.equal(computeFormattedCaretIndex('1.000.', 6, withDotAfterThousands, '1.000'), 6);
+    assert.equal(formatAmountInputValue('1.000,5', '1.000,'), '1.000,5');
+    assert.equal(parseAmountInput('1.000,5'), 1000.5);
+
+    // Inserción de '.' junto a separador de miles existente ("1|.000" -> "1..000")
+    const dotInMiddle = formatAmountInputValue('1..000', '1.000');
+    assert.equal(dotInMiddle, '1,00');
+    assert.equal(computeFormattedCaretIndex('1..000', 2, dotInMiddle, '1.000'), 2);
+    assert.equal(computeFormattedCaretIndex('1..000', 3, dotInMiddle, '1.000'), 2);
+
+    // Borrado con Backspace en "10.000" NO debe convertir el punto de miles en coma decimal
+    assert.equal(formatAmountInputValue('10.00', '10.000'), '1.000');
+    assert.equal(formatAmountInputValue('10.0', '10.000'), '100');
+
+    // Reemplazo total pegando "1.500" vs tipeo de "." al inicio de "500"
+    assert.equal(formatAmountInputValue('1.500', '500'), '1.500');
+    assert.equal(formatAmountInputValue('.500', '500'), '0,50');
+
+    // Monedas sin decimales (ej. PYG) ignoran '.' como separador decimal
+    assert.equal(formatAmountInputValue('.', '', 0), '');
+    assert.equal(formatAmountInputValue('15.000.', '15.000', 0), '15.000');
+
+    // Todos los inputs de montos usan inputMode decimal/numeric dinámico y pasan valor previo al cálculo del cursor
+    for (const rel of [
+      'src/components/ExtraIncomesSection.tsx',
+      'src/components/DailyExpensesSection.tsx',
+      'src/components/FixedExpensesSection.tsx',
+      'src/components/MetricCards.tsx',
+    ]) {
+      const content = fs.readFileSync(path.resolve(rel), 'utf8');
+      assert.ok(content.includes("inputMode={currencyDecimals === 0 ? 'numeric' : 'decimal'}"), `${rel} debe configurar inputMode decimal`);
+      assert.ok(content.includes('computeFormattedCaretIndex(raw, caret, nextFormatted,'), `${rel} debe pasar valor previo a computeFormattedCaretIndex`);
+    }
+  });
 });
+

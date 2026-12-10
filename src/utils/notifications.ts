@@ -411,7 +411,7 @@ export interface DismissedPreventiveRecord {
   dismissedAt: string;
 }
 
-export function loadDismissedPreventiveAlerts(userId?: string | null, isGuest?: boolean): Record<string, DismissedPreventiveRecord> {
+function loadDismissedPreventiveAlerts(userId?: string | null, isGuest?: boolean): Record<string, DismissedPreventiveRecord> {
   if (typeof window === 'undefined') return {};
   try {
     const scopedKey = resolvePreferenceScopedKey(DISMISSED_PREVENTIVE_KEY, userId, isGuest);
@@ -481,35 +481,6 @@ export function dismissPreventiveAlert(
     localStorage.setItem(scopedKey, JSON.stringify(cleaned));
   } catch (e) {
     console.error('Error saving dismissed preventive alert', e);
-  }
-}
-
-/**
- * Clears any dismissed status for an expense in a given month.
- */
-export function clearDismissedPreventiveAlert(
-  expenseId: string,
-  year: number,
-  month: number,
-  userId?: string | null,
-  isGuest?: boolean
-): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const scopedKey = resolvePreferenceScopedKey(DISMISSED_PREVENTIVE_KEY, userId, isGuest);
-    const alerts = loadDismissedPreventiveAlerts(userId, isGuest);
-    let changed = false;
-    for (const k of Object.keys(alerts)) {
-      if (k.startsWith(`${year}_${month}_${expenseId}`)) {
-        delete alerts[k];
-        changed = true;
-      }
-    }
-    if (changed) {
-      localStorage.setItem(scopedKey, JSON.stringify(alerts));
-    }
-  } catch (e) {
-    console.error('Error clearing dismissed preventive alert', e);
   }
 }
 

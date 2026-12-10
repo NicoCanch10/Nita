@@ -39,7 +39,3 @@ export function isSyncSessionValidatedForUser(userId: string): boolean {
       syncSessionGateState.activeUid === userId
   );
 }
-
-export function getSyncSessionGateState(): Readonly<SyncSessionGateState> {
-  return { ...syncSessionGateState };
-}

@@ -13,7 +13,6 @@ export interface Translations {
   monthYear: string;
   previousMonth: string;
   nextMonth: string;
-  monthLabel: string;
   
   // Navigation Tabs
   tabAll: string;
@@ -24,40 +23,23 @@ export interface Translations {
   
   // Metric Cards
   netIncome: string;
-  incomePlaceholder: string;
   confirmAmount: string;
   cancel: string;
-  clickToEditIncome: string;
-  netIncomeManagedInExtraHint: string;
   variableExpenses: string;
   percentOfIncome: string;
-  availableToDistribute: string;
-  fixedExpensesLabel: string;
-  savingsFixedLabel: string;
-  monthDaysSummary: string;
   shortcuts: string;
-  paidFixedLabel: string;
-  pendingFixedLabel: string;
-  paceExcellentLabel: string;
-  paceHighLabel: string;
-  variableBalanceLabel: string;
   adjustSavingsSlider: string;
   
   // Savings Bar
   savingsBarTitle: string;
-  savingsBarSubtitle: string;
   savingsAmountLabel: string;
   savingsRateLabel: string;
-  noSavings: string;
   
   // 5 Jars Section
   fiveJarsTitle: string;
-  fiveJarsSubtitle: string;
   extraDaysLabel: string;
   extraDaysFirst: string;
   extraDaysLast: string;
-  toggleJarsMobileExpand: string;
-  toggleJarsMobileCollapse: string;
   inProgress: string;
   available: string;
   leftover: string;
@@ -65,8 +47,6 @@ export interface Translations {
   overBudget: string;
   spent: string;
   assignedAmount: string;
-  verificationNote: string;
-  extraDaysLocation: string;
   noExtraDays: string;
   daysUnitSingular: string;
   daysUnitPlural: string;
@@ -82,17 +62,13 @@ export interface Translations {
   jarAdjustedNegative: string;
   
   // Fixed Expenses Section
-  fixedExpensesTitle: string;
   fixedExpensesTitleLine1: string;
   fixedExpensesTitleLine2: string;
   fixedTotalMonthly: string;
   paidStatus: string;
   pendingStatus: string;
-  addFixedExpense: string;
   expenseConceptPlaceholder: string;
-  amountPlaceholder: string;
   dueDatePlaceholder: string;
-  categorySelectPlaceholder: string;
   addButton: string;
   filterAll: string;
   filterPending: string;
@@ -100,7 +76,6 @@ export interface Translations {
   searchFixedPlaceholder: string;
   markPaid: string;
   markPending: string;
-  editExpense: string;
   deleteExpense: string;
   saveChanges: string;
   noFixedExpenses: string;
@@ -115,19 +90,14 @@ export interface Translations {
   dailyAverage: string;
   perDay: string;
   descPlaceholder: string;
-  dateFormatLabel: string;
   searchDailyPlaceholder: string;
   allCategoriesFilter: string;
   noDailyExpenses: string;
   noMatchingDaily: string;
-  validationBoth: string;
-  validationDesc: string;
-  validationAmount: string;
   
   // Extra Incomes Section
   extraIncomesTitle: string;
   totalExtraIncome: string;
-  extraIncomeDescPlaceholder: string;
   searchExtraIncomesPlaceholder: string;
   noExtraIncomes: string;
   noMatchingExtraIncomes: string;
@@ -156,7 +126,6 @@ export interface Translations {
   enableNotificationsBtn: string;
   daysBeforeDue: string;
   dueTodayNotice: string;
-  overdueNotice: string;
   
   // Settings Menu
   settingsTitle: string;
@@ -173,7 +142,6 @@ export interface Translations {
   alertsDisabledNotice: string;
   alertScheduleNote: string;
   downloadAppTitle: string;
-  installAppBtn: string;
   appUpdatesTitle: string;
   newVersionAvailable: string;
   updateNowBtn: string;
@@ -185,10 +153,14 @@ export interface Translations {
   dayBeforePlural: string;
   subtractDayTitle: string;
   addDayTitle: string;
+  resetMonthSectionTitle: string;
+  resetMonthBtn: string;
+  resetMonthModalTitle: string;
+  resetMonthConfirmDesc: string;
+  resetMonthConfirmBtn: string;
   
   // Onboarding & Modals
   closeModal: string;
-  onboardingTitle: string;
   stepNext: string;
   stepPrev: string;
   stepFinish: string;
@@ -204,7 +176,6 @@ export interface Translations {
   cannotDeleteDefaultCat: string;
   
   // Footer & Misc
-  footerMonth: string;
   copyPreviousMonthTitle: string;
   copyPreviousMonthBtn: string;
   confirmCopy: string;
@@ -267,7 +238,6 @@ export interface Translations {
   accountUserLabel: string;
   accountUserFallback: string;
   accountEmailLabel: string;
-  accountNoEmail: string;
   accountStatusLabel: string;
   accountSyncActive: string;
   accountSavedLocal: string;
@@ -291,24 +261,6 @@ export interface Translations {
   accountGuestDesc: string;
   accountSignInCreateBtn: string;
   versionLabel: string;
-
-  // Legacy Account Popover strings
-  accountTitle: string;
-  accountSyncRealtime: string;
-  accountActiveBadge: string;
-  accountLinkedLabel: string;
-  accountLinkedActive: string;
-  accountOfflineTitle: string;
-  accountOfflineSavedSession: string;
-  accountUploadNowBtn: string;
-  accountPendingLocalSingle: string;
-  accountPendingLocalPlural: string;
-  accountRetryingSync: string;
-  accountPendingSyncSingle: string;
-  accountPendingSyncPlural: string;
-  accountSavedBadge: string;
-  accountSyncedShort: string;
-  accountOfflineShort: string;
 
   // Expense Modals & Tooltips
   addExpenseTriggerBtn: string;

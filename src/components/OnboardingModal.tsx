@@ -12,7 +12,6 @@ import {
   Circle,
   Bell,
   Calendar,
-  Pencil,
   ShieldCheck,
   Sun,
   Moon,
@@ -55,27 +54,28 @@ interface StepInfo {
 interface GuideUiCopy {
   headerTitle: string;
   step1Disclaimer: string;
-  step1DemoEditHint: string;
-  step1DemoConfirmHint: string;
+  step1ReadOnlyHint: string;
   step1DemoAmount: string;
   step1DemoVariableAmount: string;
-  step2DemoConcept: string;
-  step2DemoAmount: string;
-  step2DemoDueLabel: string;
-  step2DemoToggleHint: string;
-  step2AlertRangeNote: string;
-  step3DemoExtraDaysCount: string;
-  step3DemoWeekDaysCount: string;
-  step3ToggleHint: string;
-  step4ExampleText: string;
-  step4DemoMerchant: string;
-  step4DemoCategory: string;
+  step2DemoSalaryExample: string;
+  step2DemoExtraExample: string;
+  step4DemoConcept: string;
   step4DemoAmount: string;
-  step4DemoBefore: string;
-  step4DemoAfter: string;
-  step4OverbudgetNote: string;
-  step5ClosingMessage: string;
-  step5Items: { title: string; desc: string }[];
+  step4DemoDueLabel: string;
+  step4DemoToggleHint: string;
+  step4AlertRangeNote: string;
+  step5DemoExtraDaysCount: string;
+  step5DemoWeekDaysCount: string;
+  step5ToggleHint: string;
+  step6ExampleText: string;
+  step6DemoMerchant: string;
+  step6DemoCategory: string;
+  step6DemoAmount: string;
+  step6DemoBefore: string;
+  step6DemoAfter: string;
+  step6OverbudgetNote: string;
+  step7ClosingMessage: string;
+  step7Items: { title: string; desc: string }[];
 }
 
 const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
@@ -83,29 +83,30 @@ const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
     headerTitle: 'Guía de Uso de NITA',
     step1Disclaimer:
       'NITA es una herramienta de organización. No administra tu dinero ni realiza operaciones financieras por vos. Vos ingresás tus datos y decidís cómo utilizar tu dinero.',
-    step1DemoEditHint: 'Tocá el monto para editar',
-    step1DemoConfirmHint: 'Confirmá con ✓ o Enter',
+    step1ReadOnlyHint: 'Se actualiza desde Ingresos · Ingreso Mensual',
     step1DemoAmount: '$ 1.000.000',
     step1DemoVariableAmount: '$ 550.000',
-    step2DemoConcept: 'Internet / Servicios',
-    step2DemoAmount: '$ 45.000',
-    step2DemoDueLabel: 'Vence día 10',
-    step2DemoToggleHint: 'Tocá el círculo para probar',
-    step2AlertRangeNote: 'Configurable de 1 a 30 días antes + el día del vencimiento',
-    step3DemoExtraDaysCount: '3 días',
-    step3DemoWeekDaysCount: '7 días',
-    step3ToggleHint: 'Probá mover Días Extras:',
-    step4ExampleText:
+    step2DemoSalaryExample: 'Sueldo',
+    step2DemoExtraExample: 'Venta / Intereses',
+    step4DemoConcept: 'Internet / Servicios',
+    step4DemoAmount: '$ 45.000',
+    step4DemoDueLabel: 'Vence día 10',
+    step4DemoToggleHint: 'Tocá el círculo para probar',
+    step4AlertRangeNote: 'Configurable de 1 a 30 días antes + el día del vencimiento',
+    step5DemoExtraDaysCount: '3 días',
+    step5DemoWeekDaysCount: '7 días',
+    step5ToggleHint: 'Probá mover Días Extras:',
+    step6ExampleText:
       'Compraste en el supermercado por $15.000. Registrás el importe y la categoría correspondiente. NITA actualiza el saldo del frasco al que pertenece ese movimiento.',
-    step4DemoMerchant: 'Supermercado',
-    step4DemoCategory: 'Alimentación',
-    step4DemoAmount: '-$ 15.000',
-    step4DemoBefore: '$ 60.000',
-    step4DemoAfter: '$ 45.000',
-    step4OverbudgetNote: 'Si superás el saldo, el frasco se marca en rojo para avisarte.',
-    step5ClosingMessage:
+    step6DemoMerchant: 'Supermercado',
+    step6DemoCategory: 'Alimentación',
+    step6DemoAmount: '-$ 15.000',
+    step6DemoBefore: '$ 60.000',
+    step6DemoAfter: '$ 45.000',
+    step6OverbudgetNote: 'Si superás el saldo, el frasco se marca en rojo para avisarte.',
+    step7ClosingMessage:
       '¡Ya conocés las funciones principales de NITA! Ahora podés comenzar a organizar tus ingresos, gastos y ahorros. Recordá que NITA te ayuda a organizar tu información: las decisiones siempre son tuyas.',
-    step5Items: [
+    step7Items: [
       { title: 'Modo Blanco y Oscuro', desc: 'Cambiá el tema visual en cualquier momento.' },
       { title: 'Idioma y Moneda', desc: 'Elegí entre 7 idiomas y tu formato de moneda.' },
       { title: 'Avisos de vencimiento', desc: 'Activá alertas y definí cuántos días antes avisar.' },
@@ -116,29 +117,30 @@ const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
     headerTitle: 'NITA User Guide',
     step1Disclaimer:
       'NITA is an organization tool. It does not manage your money or execute financial transactions for you. You enter your own data and decide how to use your money.',
-    step1DemoEditHint: 'Tap the amount to edit',
-    step1DemoConfirmHint: 'Confirm with ✓ or Enter',
+    step1ReadOnlyHint: 'Updates from Income · Monthly Income',
     step1DemoAmount: '$ 1,000,000',
     step1DemoVariableAmount: '$ 550,000',
-    step2DemoConcept: 'Internet / Utilities',
-    step2DemoAmount: '$ 45,000',
-    step2DemoDueLabel: 'Due day 10',
-    step2DemoToggleHint: 'Tap the circle to test',
-    step2AlertRangeNote: 'Configurable from 1 to 30 days before + due day',
-    step3DemoExtraDaysCount: '3 days',
-    step3DemoWeekDaysCount: '7 days',
-    step3ToggleHint: 'Try moving Extra Days:',
-    step4ExampleText:
+    step2DemoSalaryExample: 'Salary',
+    step2DemoExtraExample: 'Sale / Interest',
+    step4DemoConcept: 'Internet / Utilities',
+    step4DemoAmount: '$ 45,000',
+    step4DemoDueLabel: 'Due day 10',
+    step4DemoToggleHint: 'Tap the circle to test',
+    step4AlertRangeNote: 'Configurable from 1 to 30 days before + due day',
+    step5DemoExtraDaysCount: '3 days',
+    step5DemoWeekDaysCount: '7 days',
+    step5ToggleHint: 'Try moving Extra Days:',
+    step6ExampleText:
       'You spent $15,000 at the supermarket. You record the amount and its category. NITA updates the balance of the jar that movement belongs to.',
-    step4DemoMerchant: 'Supermarket',
-    step4DemoCategory: 'Groceries & Food',
-    step4DemoAmount: '-$ 15,000',
-    step4DemoBefore: '$ 60,000',
-    step4DemoAfter: '$ 45,000',
-    step4OverbudgetNote: 'If you exceed a jar budget, it highlights in red to alert you.',
-    step5ClosingMessage:
+    step6DemoMerchant: 'Supermarket',
+    step6DemoCategory: 'Groceries & Food',
+    step6DemoAmount: '-$ 15,000',
+    step6DemoBefore: '$ 60,000',
+    step6DemoAfter: '$ 45,000',
+    step6OverbudgetNote: 'If you exceed a jar budget, it highlights in red to alert you.',
+    step7ClosingMessage:
       'You now know NITA’s core features! You can start organizing your income, expenses, and savings. Remember that NITA helps you organize your information: every decision is always yours.',
-    step5Items: [
+    step7Items: [
       { title: 'Light & Dark Mode', desc: 'Switch the visual theme anytime.' },
       { title: 'Language & Currency', desc: 'Choose from 7 languages and currency formats.' },
       { title: 'Due date alerts', desc: 'Toggle alerts and set how many days ahead to notify.' },
@@ -149,29 +151,30 @@ const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
     headerTitle: 'Guia d’Ús de NITA',
     step1Disclaimer:
       'NITA és una eina d’organització. No administra els teus diners ni realitza operacions financeres per tu. Tu introdueixes les teves dades i decideixes com utilitzar els teus diners.',
-    step1DemoEditHint: 'Toca l’import per editar',
-    step1DemoConfirmHint: 'Confirma amb ✓ o Enter',
+    step1ReadOnlyHint: 'S’actualitza des d’Ingressos · Ingrés Mensual',
     step1DemoAmount: '$ 1.000.000',
     step1DemoVariableAmount: '$ 550.000',
-    step2DemoConcept: 'Internet / Serveis',
-    step2DemoAmount: '$ 45.000',
-    step2DemoDueLabel: 'Venç dia 10',
-    step2DemoToggleHint: 'Toca el cercle per provar',
-    step2AlertRangeNote: 'Configurable d’1 a 30 dies abans + el dia del venciment',
-    step3DemoExtraDaysCount: '3 dies',
-    step3DemoWeekDaysCount: '7 dies',
-    step3ToggleHint: 'Prova de moure Dies Extres:',
-    step4ExampleText:
+    step2DemoSalaryExample: 'Sou',
+    step2DemoExtraExample: 'Venda / Interessos',
+    step4DemoConcept: 'Internet / Serveis',
+    step4DemoAmount: '$ 45.000',
+    step4DemoDueLabel: 'Venç dia 10',
+    step4DemoToggleHint: 'Toca el cercle per provar',
+    step4AlertRangeNote: 'Configurable d’1 a 30 dies abans + el dia del venciment',
+    step5DemoExtraDaysCount: '3 dies',
+    step5DemoWeekDaysCount: '7 dies',
+    step5ToggleHint: 'Prova de moure Dies Extres:',
+    step6ExampleText:
       'Vas comprar al supermercat per $15.000. Registres l’import i la categoria corresponent. NITA actualitza el saldo del pot al qual pertany aquest moviment.',
-    step4DemoMerchant: 'Supermercat',
-    step4DemoCategory: 'Alimentació',
-    step4DemoAmount: '-$ 15.000',
-    step4DemoBefore: '$ 60.000',
-    step4DemoAfter: '$ 45.000',
-    step4OverbudgetNote: 'Si superes el saldo, el pot es marca en vermell per avisar-te.',
-    step5ClosingMessage:
+    step6DemoMerchant: 'Supermercat',
+    step6DemoCategory: 'Alimentació',
+    step6DemoAmount: '-$ 15.000',
+    step6DemoBefore: '$ 60.000',
+    step6DemoAfter: '$ 45.000',
+    step6OverbudgetNote: 'Si superes el saldo, el pot es marca en vermell per avisar-te.',
+    step7ClosingMessage:
       'Ja coneixes les funcions principals de NITA! Ara pots començar a organitzar els teus ingressos, despeses i estalvis. Recorda que NITA t’ajuda a organitzar la teva informació: les decisions sempre són teves.',
-    step5Items: [
+    step7Items: [
       { title: 'Mode Blanc i Fosc', desc: 'Canvia el tema visual en qualsevol moment.' },
       { title: 'Idioma i Moneda', desc: 'Tria entre 7 idiomes i el teu format de moneda.' },
       { title: 'Avisos de venciment', desc: 'Activa alertes i tria quants dies abans avisar.' },
@@ -182,29 +185,30 @@ const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
     headerTitle: 'Guia de Uso do NITA',
     step1Disclaimer:
       'O NITA é uma ferramenta de organização. Ele não administra seu dinheiro nem realiza operações financeiras por você. Você insere seus dados e decide como utilizar seu dinheiro.',
-    step1DemoEditHint: 'Toque no valor para editar',
-    step1DemoConfirmHint: 'Confirme com ✓ ou Enter',
+    step1ReadOnlyHint: 'Atualizado via Rendas · Renda Mensal',
     step1DemoAmount: '$ 1.000.000',
     step1DemoVariableAmount: '$ 550.000',
-    step2DemoConcept: 'Internet / Serviços',
-    step2DemoAmount: '$ 45.000',
-    step2DemoDueLabel: 'Vence dia 10',
-    step2DemoToggleHint: 'Toque no círculo para testar',
-    step2AlertRangeNote: 'Configurável de 1 a 30 dias antes + no dia do vencimento',
-    step3DemoExtraDaysCount: '3 dias',
-    step3DemoWeekDaysCount: '7 dias',
-    step3ToggleHint: 'Teste mover Dias Extras:',
-    step4ExampleText:
+    step2DemoSalaryExample: 'Salário',
+    step2DemoExtraExample: 'Venda / Juros',
+    step4DemoConcept: 'Internet / Serviços',
+    step4DemoAmount: '$ 45.000',
+    step4DemoDueLabel: 'Vence dia 10',
+    step4DemoToggleHint: 'Toque no círculo para testar',
+    step4AlertRangeNote: 'Configurável de 1 a 30 dias antes + no dia do vencimento',
+    step5DemoExtraDaysCount: '3 dias',
+    step5DemoWeekDaysCount: '7 dias',
+    step5ToggleHint: 'Teste mover Dias Extras:',
+    step6ExampleText:
       'Você comprou no supermercado por $15.000. Registra o valor e a categoria correspondente. O NITA atualiza o saldo do pote ao qual esse movimento pertence.',
-    step4DemoMerchant: 'Supermercado',
-    step4DemoCategory: 'Alimentação',
-    step4DemoAmount: '-$ 15.000',
-    step4DemoBefore: '$ 60.000',
-    step4DemoAfter: '$ 45.000',
-    step4OverbudgetNote: 'Se ultrapassar o limite, o pote é destacado em vermelho para alertar você.',
-    step5ClosingMessage:
+    step6DemoMerchant: 'Supermercado',
+    step6DemoCategory: 'Alimentação',
+    step6DemoAmount: '-$ 15.000',
+    step6DemoBefore: '$ 60.000',
+    step6DemoAfter: '$ 45.000',
+    step6OverbudgetNote: 'Se ultrapassar o limite, o pote é destacado em vermelho para alertar você.',
+    step7ClosingMessage:
       'Você já conhece as principais funções do NITA! Agora pode começar a organizar sua renda, seus gastos e sua poupança. Lembre-se de que o NITA ajuda a organizar suas informações: as decisões são sempre suas.',
-    step5Items: [
+    step7Items: [
       { title: 'Modo Claro e Escuro', desc: 'Alterne o tema visual quando quiser.' },
       { title: 'Idioma e Moeda', desc: 'Escolha entre 7 idiomas e o formato de moeda.' },
       { title: 'Avisos de vencimento', desc: 'Ative alertas e defina quantos dias antes avisar.' },
@@ -215,29 +219,30 @@ const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
     headerTitle: 'Guide d’Utilisation de NITA',
     step1Disclaimer:
       'NITA est un outil d’organisation. Il ne gère pas votre argent et n’effectue aucune opération financière à votre place. Vous saisissez vos données et décidez comment utiliser votre argent.',
-    step1DemoEditHint: 'Touchez le montant pour modifier',
-    step1DemoConfirmHint: 'Validez avec ✓ ou Entrée',
+    step1ReadOnlyHint: 'Mis à jour depuis Revenus · Revenu Mensuel',
     step1DemoAmount: '$ 1 000 000',
     step1DemoVariableAmount: '$ 550 000',
-    step2DemoConcept: 'Internet / Services',
-    step2DemoAmount: '$ 45 000',
-    step2DemoDueLabel: 'Échéance le 10',
-    step2DemoToggleHint: 'Touchez le cercle pour tester',
-    step2AlertRangeNote: 'Configurable de 1 à 30 jours avant + le jour même',
-    step3DemoExtraDaysCount: '3 jours',
-    step3DemoWeekDaysCount: '7 jours',
-    step3ToggleHint: 'Testez la position des Jours Supplémentaires :',
-    step4ExampleText:
+    step2DemoSalaryExample: 'Salaire',
+    step2DemoExtraExample: 'Vente / Intérêts',
+    step4DemoConcept: 'Internet / Services',
+    step4DemoAmount: '$ 45 000',
+    step4DemoDueLabel: 'Échéance le 10',
+    step4DemoToggleHint: 'Touchez le cercle pour tester',
+    step4AlertRangeNote: 'Configurable de 1 à 30 jours avant + le jour même',
+    step5DemoExtraDaysCount: '3 jours',
+    step5DemoWeekDaysCount: '7 jours',
+    step5ToggleHint: 'Testez la position des Jours Supplémentaires :',
+    step6ExampleText:
       'Vous avez fait des courses au supermarché pour 15 000 $. Vous saisissez le montant et la catégorie correspondante. NITA met à jour le solde du bocal concerné.',
-    step4DemoMerchant: 'Supermarché',
-    step4DemoCategory: 'Alimentation',
-    step4DemoAmount: '-$ 15 000',
-    step4DemoBefore: '$ 60 000',
-    step4DemoAfter: '$ 45 000',
-    step4OverbudgetNote: 'En cas de dépassement, le bocal s’affiche en rouge pour vous prévenir.',
-    step5ClosingMessage:
+    step6DemoMerchant: 'Supermarché',
+    step6DemoCategory: 'Alimentation',
+    step6DemoAmount: '-$ 15 000',
+    step6DemoBefore: '$ 60 000',
+    step6DemoAfter: '$ 45 000',
+    step6OverbudgetNote: 'En cas de dépassement, le bocal s’affiche en rouge pour vous prévenir.',
+    step7ClosingMessage:
       'Vous connaissez maintenant les principales fonctions de NITA ! Vous pouvez organiser vos revenus, vos dépenses et votre épargne. NITA vous aide à structurer vos informations : les décisions restent toujours les vôtres.',
-    step5Items: [
+    step7Items: [
       { title: 'Mode Clair et Sombre', desc: 'Changez le thème visuel à tout moment.' },
       { title: 'Langue et Devise', desc: 'Choisissez parmi 7 langues et formats de devise.' },
       { title: 'Alertes d’échéance', desc: 'Activez les rappels et définissez le délai d’avance.' },
@@ -248,29 +253,30 @@ const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
     headerTitle: 'Guida all’Uso di NITA',
     step1Disclaimer:
       'NITA è uno strumento di organizzazione. Non gestisce il tuo denaro né esegue operazioni finanziarie per te. Sei tu a inserire i dati e decidere come utilizzare il tuo denaro.',
-    step1DemoEditHint: 'Tocca l’importo per modificare',
-    step1DemoConfirmHint: 'Conferma con ✓ o Invio',
+    step1ReadOnlyHint: 'Si aggiorna da Entrate · Reddito Mensile',
     step1DemoAmount: '$ 1.000.000',
     step1DemoVariableAmount: '$ 550.000',
-    step2DemoConcept: 'Internet / Utenze',
-    step2DemoAmount: '$ 45.000',
-    step2DemoDueLabel: 'Scadenza giorno 10',
-    step2DemoToggleHint: 'Tocca il cerchio per provare',
-    step2AlertRangeNote: 'Configurabile da 1 a 30 giorni prima + il giorno della scadenza',
-    step3DemoExtraDaysCount: '3 giorni',
-    step3DemoWeekDaysCount: '7 giorni',
-    step3ToggleHint: 'Prova a spostare i Giorni Extra:',
-    step4ExampleText:
+    step2DemoSalaryExample: 'Stipendio',
+    step2DemoExtraExample: 'Vendita / Interessi',
+    step4DemoConcept: 'Internet / Utenze',
+    step4DemoAmount: '$ 45.000',
+    step4DemoDueLabel: 'Scadenza giorno 10',
+    step4DemoToggleHint: 'Tocca il cerchio per provare',
+    step4AlertRangeNote: 'Configurabile da 1 a 30 giorni prima + il giorno della scadenza',
+    step5DemoExtraDaysCount: '3 giorni',
+    step5DemoWeekDaysCount: '7 giorni',
+    step5ToggleHint: 'Prova a spostare i Giorni Extra:',
+    step6ExampleText:
       'Hai fatto la spesa al supermercato per $15.000. Registri l’importo e la categoria corrispondente. NITA aggiorna il saldo del barattolo a cui appartiene quel movimento.',
-    step4DemoMerchant: 'Supermercato',
-    step4DemoCategory: 'Alimentari',
-    step4DemoAmount: '-$ 15.000',
-    step4DemoBefore: '$ 60.000',
-    step4DemoAfter: '$ 45.000',
-    step4OverbudgetNote: 'Se superi il saldo, il barattolo si evidenzia in rosso per avvisarti.',
-    step5ClosingMessage:
+    step6DemoMerchant: 'Supermercato',
+    step6DemoCategory: 'Alimentari',
+    step6DemoAmount: '-$ 15.000',
+    step6DemoBefore: '$ 60.000',
+    step6DemoAfter: '$ 45.000',
+    step6OverbudgetNote: 'Se superi il saldo, il barattolo si evidenzia in rosso per avvisarti.',
+    step7ClosingMessage:
       'Ora conosci le funzioni principali di NITA! Puoi iniziare a organizzare entrate, spese e risparmi. Ricorda che NITA ti aiuta a organizzare le tue informazioni: le decisioni sono sempre tue.',
-    step5Items: [
+    step7Items: [
       { title: 'Tema Chiaro e Scuro', desc: 'Cambia il tema visivo in qualsiasi momento.' },
       { title: 'Lingua e Valuta', desc: 'Scegli tra 7 lingue e il formato valuta preferito.' },
       { title: 'Avvisi di scadenza', desc: 'Attiva gli avvisi e imposta i giorni di anticipo.' },
@@ -281,29 +287,30 @@ const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
     headerTitle: 'NITA-Benutzerhandbuch',
     step1Disclaimer:
       'NITA ist ein reines Organisationstool. Es verwaltet kein Geld und führt keine Finanztransaktionen für Sie aus. Sie erfassen Ihre Daten und entscheiden selbst über Ihr Geld.',
-    step1DemoEditHint: 'Zum Bearbeiten auf den Betrag tippen',
-    step1DemoConfirmHint: 'Mit ✓ oder Enter bestätigen',
+    step1ReadOnlyHint: 'Aktualisiert über Einnahmen · Monatseinkommen',
     step1DemoAmount: '$ 1.000.000',
     step1DemoVariableAmount: '$ 550.000',
-    step2DemoConcept: 'Internet / Verträge',
-    step2DemoAmount: '$ 45.000',
-    step2DemoDueLabel: 'Fällig am 10.',
-    step2DemoToggleHint: 'Kreis zum Testen antippen',
-    step2AlertRangeNote: 'Konfigurierbar von 1 bis 30 Tage vorher + am Fälligkeitstag',
-    step3DemoExtraDaysCount: '3 Tage',
-    step3DemoWeekDaysCount: '7 Tage',
-    step3ToggleHint: 'Zusatztage verschieben testen:',
-    step4ExampleText:
+    step2DemoSalaryExample: 'Gehalt',
+    step2DemoExtraExample: 'Verkauf / Zinsen',
+    step4DemoConcept: 'Internet / Verträge',
+    step4DemoAmount: '$ 45.000',
+    step4DemoDueLabel: 'Fällig am 10.',
+    step4DemoToggleHint: 'Kreis zum Testen antippen',
+    step4AlertRangeNote: 'Konfigurierbar von 1 bis 30 Tage vorher + am Fälligkeitstag',
+    step5DemoExtraDaysCount: '3 Tage',
+    step5DemoWeekDaysCount: '7 Tage',
+    step5ToggleHint: 'Zusatztage verschieben testen:',
+    step6ExampleText:
       'Sie haben im Supermarkt für $15.000 eingekauft. Sie tragen Betrag und passende Kategorie ein. NITA aktualisiert das Guthaben des zugehörigen Glases.',
-    step4DemoMerchant: 'Supermarkt',
-    step4DemoCategory: 'Lebensmittel',
-    step4DemoAmount: '-$ 15.000',
-    step4DemoBefore: '$ 60.000',
-    step4DemoAfter: '$ 45.000',
-    step4OverbudgetNote: 'Bei Überschreitung wird das Glas rot markiert, um Sie hinzuweisen.',
-    step5ClosingMessage:
+    step6DemoMerchant: 'Supermarkt',
+    step6DemoCategory: 'Lebensmittel',
+    step6DemoAmount: '-$ 15.000',
+    step6DemoBefore: '$ 60.000',
+    step6DemoAfter: '$ 45.000',
+    step6OverbudgetNote: 'Bei Überschreitung wird das Glas rot markiert, um Sie hinzuweisen.',
+    step7ClosingMessage:
       'Sie kennen jetzt die wichtigsten Funktionen von NITA! Starten Sie mit der Organisation Ihrer Einnahmen, Ausgaben und Ersparnisse. NITA hilft beim Strukturieren Ihrer Daten: Alle Entscheidungen liegen bei Ihnen.',
-    step5Items: [
+    step7Items: [
       { title: 'Hell- und Dunkelmodus', desc: 'Design jederzeit mit einem Tipp wechseln.' },
       { title: 'Sprache und Währung', desc: 'Aus 7 Sprachen und Währungsformaten wählen.' },
       { title: 'Fälligkeitshinweise', desc: 'Erinnerungen aktivieren und Vorlaufzeit festlegen.' },
@@ -315,31 +322,56 @@ const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
 const STEPS: StepInfo[] = [
   {
     id: 1,
-    tabLabel: '1. Ingreso',
+    tabLabel: '1. Ingreso Neto',
     icon: Wallet,
-    title: 'Empecemos organizando tus ingresos',
-    description: 'Cargá tu ingreso neto mensual disponible para que NITA ordene tu presupuesto del mes.',
+    title: 'Tu punto de partida: Ingreso Neto Mensual',
+    description: 'La tarjeta azul superior muestra el total disponible del mes para organizar tus ahorros, gastos fijos y variables.',
     highlights: [
       {
-        title: '¿Qué es el ingreso neto mensual?',
-        desc: 'Es el dinero total disponible con el que contás en el mes para organizar tus compromisos y gastos.',
+        title: '¿Qué muestra esta tarjeta?',
+        desc: 'Reúne el dinero disponible en el mes. Es de solo lectura y se actualiza automáticamente según lo que cargues en Ingresos.',
         icon: Wallet,
       },
       {
-        title: 'Dónde encontrarlo y editarlo',
-        desc: 'En la tarjeta azul superior «Ingreso Neto Mensual», tocá sobre el número junto al lápiz para escribir el importe.',
-        icon: Pencil,
+        title: '¿Cómo se carga el ingreso del mes?',
+        desc: 'Desde la sección «Ingresos» tocá «CARGAR +» y elegí «Ingreso Mensual» en Impacta en (por ejemplo, para tu Sueldo).',
+        icon: TrendingUp,
       },
       {
-        title: 'Confirmación y cálculo del mes',
-        desc: 'Confirmá con ✓ o Enter. Desde ahí NITA descuenta tus gastos fijos y el ahorro opcional para mostrar tus Gastos Variables.',
+        title: 'Cálculo automático de Gastos Variables',
+        desc: 'A partir de este total, NITA descuenta tu Ahorro y tus Gastos Fijos y Obligaciones para calcular el saldo de los 5 frascos.',
         icon: Check,
       },
     ],
   },
   {
     id: 2,
-    tabLabel: '2. Ahorro',
+    tabLabel: '2. Ingresos',
+    icon: TrendingUp,
+    title: 'Cargá tu sueldo y otros ingresos',
+    description: 'La sección Ingresos —ubicada antes de Los 5 Frascos— te permite sumar dinero al Ingreso Mensual o directo al Frasco de la semana.',
+    highlights: [
+      {
+        title: 'Elegí importe, categoría, fecha y destino',
+        desc: 'Tocá «CARGAR +» en Ingresos. Seleccioná una categoría como Sueldo, Intereses, Venta o Regalo (o creá las tuyas) y elegí el día.',
+        icon: TrendingUp,
+      },
+      {
+        title: 'Dos destinos en «Impacta en»',
+        desc: '«Ingreso Mensual» suma al Ingreso Neto Mensual y recalcula todo el presupuesto. «Frasco de la semana» suma directo al frasco de esa fecha.',
+        icon: ArrowRight,
+      },
+      {
+        title: 'Búsqueda, filtros y categorías propias',
+        desc: 'Filtrá por categoría o buscá en la lista mensual, y personalizá colores y categorías cuando quieras.',
+        icon: Calendar,
+      },
+    ],
+    tip: 'En cualquier importe que cargues en la app, el punto (.) funciona automáticamente como coma (,) para los decimales en todos los dispositivos.',
+  },
+  {
+    id: 3,
+    tabLabel: '3. Ahorro',
     icon: PiggyBank,
     title: 'Separá primero tu ahorro mensual',
     description: 'Separá un porcentaje de ahorro antes de dividir los gastos variables. Introducí el monto deseado o utilizá alguno de los atajos.',
@@ -362,15 +394,15 @@ const STEPS: StepInfo[] = [
     ],
   },
   {
-    id: 3,
-    tabLabel: '3. Vencimientos',
+    id: 4,
+    tabLabel: '4. Vencimientos',
     icon: Receipt,
     title: 'Organizá tus compromisos mensuales',
-    description: 'Registrá tus gastos fijos para descontarlos de tu ingreso y controlar cada fecha de pago.',
+    description: 'Registrá tus pagos recurrentes en Gastos Fijos y Obligaciones para descontarlos y controlar cada vencimiento.',
     highlights: [
       {
         title: 'Cargar gasto fijo y vencimiento',
-        desc: 'Tocá «CARGAR +» en Gastos Fijos e ingresá concepto, importe, categoría y el día de vencimiento en el calendario.',
+        desc: 'Tocá «CARGAR +» en Gastos Fijos y Obligaciones e ingresá concepto, importe, categoría y el día de vencimiento en el calendario.',
         icon: Calendar,
       },
       {
@@ -387,8 +419,8 @@ const STEPS: StepInfo[] = [
     tip: 'Si tus compromisos se repiten mes a mes, podés usar «Copiar del mes anterior» al pie de la pantalla.',
   },
   {
-    id: 4,
-    tabLabel: '4. Los 5 Frascos',
+    id: 5,
+    tabLabel: '5. Los 5 Frascos',
     icon: JarIcon,
     title: 'Conocé cómo NITA organiza tu presupuesto',
     description: 'El presupuesto disponible para gastos variables se divide en 5 frascos según el calendario real del mes.',
@@ -416,15 +448,15 @@ const STEPS: StepInfo[] = [
     ],
   },
   {
-    id: 5,
-    tabLabel: '5. Gastos Diarios',
+    id: 6,
+    tabLabel: '6. Gastos Diarios',
     icon: ShoppingBag,
     title: 'Registrá tus consumos cotidianos',
-    description: 'Anotá tus compras diarias para descontarlas del frasco de su semana y seguir tu saldo.',
+    description: 'Anotá tus compras en Gastos Diarios y Variables para descontarlas del frasco de su semana y seguir tu saldo.',
     highlights: [
       {
         title: 'Agregar fecha, importe y categoría',
-        desc: 'Tocá «CARGAR +» en Consumos Diarios, completá descripción, monto, categoría y elegí la fecha en el calendario del mes.',
+        desc: 'Tocá «CARGAR +» en Gastos Diarios y Variables, completá descripción, monto (el punto actúa como coma decimal), categoría y fecha.',
         icon: ShoppingBag,
       },
       {
@@ -441,31 +473,6 @@ const STEPS: StepInfo[] = [
     tip: 'Podés cargar consumos de días anteriores eligiendo su fecha exacta para mantener tus frascos al día.',
   },
   {
-    id: 6,
-    tabLabel: '6. Ingresos Extras',
-    icon: TrendingUp,
-    title: 'Sumá dinero extra directamente a tus frascos',
-    description: 'Cargá cobros adicionales, reintegros o ingresos eventuales para sumar dinero al frasco de su fecha.',
-    highlights: [
-      {
-        title: 'Cargá descripción, monto, categoría y fecha',
-        desc: 'Tocá «CARGAR +» en Ingresos Extras, completá los datos y elegí el día en el calendario del mes.',
-        icon: TrendingUp,
-      },
-      {
-        title: 'Suma directa al frasco correspondiente',
-        desc: 'A diferencia de los gastos diarios que restan, cada ingreso extra suma su monto al presupuesto y disponible del frasco de esa fecha.',
-        icon: Check,
-      },
-      {
-        title: 'Buscá, filtrá y organizá por categoría',
-        desc: 'Filtrá por categoría o buscá por concepto en tu listado mensual, y editá o creá categorías personalizadas cuando quieras.',
-        icon: Calendar,
-      },
-    ],
-    tip: 'Cada ingreso extra suma dinero directamente al frasco de la fecha elegida sin modificar tu ingreso neto inicial.',
-  },
-  {
     id: 7,
     tabLabel: '7. Ajustes y App',
     icon: Settings,
@@ -478,31 +485,56 @@ const STEPS: StepInfo[] = [
 const STEPS_EN: StepInfo[] = [
   {
     id: 1,
-    tabLabel: '1. Income',
+    tabLabel: '1. Net Income',
     icon: Wallet,
-    title: 'Let’s start organizing your income',
-    description: 'Enter your available net monthly income so NITA can structure your monthly budget.',
+    title: 'Your starting point: Net Monthly Income',
+    description: 'The blue top card shows the total monthly money available to organize your savings, fixed bills, and variable budget.',
     highlights: [
       {
-        title: 'What is net monthly income?',
-        desc: 'It is the total real money you have available for the month to organize commitments and spending.',
+        title: 'What does this card display?',
+        desc: 'It displays your total available monthly income. It is read-only and updates automatically from entries loaded in Income.',
         icon: Wallet,
       },
       {
-        title: 'Where to find and edit it',
-        desc: 'In the blue top card “Net Monthly Income”, tap the figure next to the pencil icon to enter your amount.',
-        icon: Pencil,
+        title: 'How to populate your monthly income',
+        desc: 'Go to the “Income” section, tap “ADD +”, and choose “Monthly Income” under Applies to (for example, your Salary).',
+        icon: TrendingUp,
       },
       {
-        title: 'Confirmation and monthly layout',
-        desc: 'Confirm with ✓ or Enter. NITA subtracts fixed expenses and optional savings to calculate your Variable Expenses.',
+        title: 'Automatic Variable Expenses layout',
+        desc: 'From this total, NITA subtracts your Savings and Fixed Expenses & Obligations to calculate the budget for the 5 jars.',
         icon: Check,
       },
     ],
   },
   {
     id: 2,
-    tabLabel: '2. Savings',
+    tabLabel: '2. Income',
+    icon: TrendingUp,
+    title: 'Record your salary and extra income',
+    description: 'The Income section —placed right before The 5 Jars— lets you add to Monthly Income or directly to a Weekly Jar.',
+    highlights: [
+      {
+        title: 'Pick amount, category, date, and target',
+        desc: 'Tap “ADD +” in Income. Choose a category such as Salary, Interest, Sale, or Gift (or create your own) and pick the calendar day.',
+        icon: TrendingUp,
+      },
+      {
+        title: 'Two choices under “Applies to”',
+        desc: '“Monthly Income” adds to Net Monthly Income and recalculates your full budget. “Weekly Jar” boosts only the jar for that date.',
+        icon: ArrowRight,
+      },
+      {
+        title: 'Search, filter, and custom categories',
+        desc: 'Filter by category or search your monthly list, and customize category names and colors anytime.',
+        icon: Calendar,
+      },
+    ],
+    tip: 'In every price or amount field across the app, typing a dot (.) automatically acts as a decimal comma (,) on all devices.',
+  },
+  {
+    id: 3,
+    tabLabel: '3. Savings',
     icon: PiggyBank,
     title: 'Set aside your monthly savings first',
     description: 'Set aside a savings percentage before dividing variable expenses. Enter your desired amount or use any of the shortcuts.',
@@ -525,15 +557,15 @@ const STEPS_EN: StepInfo[] = [
     ],
   },
   {
-    id: 3,
-    tabLabel: '3. Due Dates',
+    id: 4,
+    tabLabel: '4. Due Dates',
     icon: Receipt,
     title: 'Organize your monthly commitments',
-    description: 'Record recurring bills so they are deducted from your income and tracked by due date.',
+    description: 'Record recurring bills in Fixed Expenses & Obligations so they are deducted and tracked by due date.',
     highlights: [
       {
         title: 'Add fixed expense and due date',
-        desc: 'Tap “ADD +” in Fixed Expenses and enter concept, amount, category, and due date in the monthly calendar.',
+        desc: 'Tap “ADD +” in Fixed Expenses & Obligations and enter concept, amount, category, and due date in the monthly calendar.',
         icon: Calendar,
       },
       {
@@ -550,8 +582,8 @@ const STEPS_EN: StepInfo[] = [
     tip: 'If your commitments repeat each month, use “Copy from previous month” at the bottom to preload them quickly.',
   },
   {
-    id: 4,
-    tabLabel: '4. The 5 Jars',
+    id: 5,
+    tabLabel: '5. The 5 Jars',
     icon: JarIcon,
     title: 'See how NITA organizes your budget',
     description: 'Your remaining variable budget is divided into 5 jars tailored to the real calendar of the month.',
@@ -579,15 +611,15 @@ const STEPS_EN: StepInfo[] = [
     ],
   },
   {
-    id: 5,
-    tabLabel: '5. Daily Expenses',
+    id: 6,
+    tabLabel: '6. Daily Expenses',
     icon: ShoppingBag,
     title: 'Record your everyday purchases',
-    description: 'Log daily spending so it deducts from the matching weekly jar and keeps your balance current.',
+    description: 'Log purchases in Daily & Variable Expenses so they deduct from the matching weekly jar and keep your balance current.',
     highlights: [
       {
         title: 'Add date, amount, and category',
-        desc: 'Tap “ADD +” in Daily Expenses, enter description, amount, category, and pick the date in the current month calendar.',
+        desc: 'Tap “ADD +” in Daily & Variable Expenses, enter description, amount (dot works as decimal comma), category, and date.',
         icon: ShoppingBag,
       },
       {
@@ -604,31 +636,6 @@ const STEPS_EN: StepInfo[] = [
     tip: 'You can log purchases from earlier days by picking their exact date so every jar stays accurate.',
   },
   {
-    id: 6,
-    tabLabel: '6. Extra Income',
-    icon: TrendingUp,
-    title: 'Add extra money directly to your jars',
-    description: 'Log bonuses, refunds, or extra earnings so they add money directly to the jar for that date.',
-    highlights: [
-      {
-        title: 'Add date, amount, and category',
-        desc: 'Tap “ADD +” in Extra Income, enter description, amount, category, and pick the date in the current month calendar.',
-        icon: TrendingUp,
-      },
-      {
-        title: 'Adds directly to the matching jar',
-        desc: 'Unlike daily expenses that subtract, each extra income adds its amount to the budget and available balance of that date’s jar.',
-        icon: Check,
-      },
-      {
-        title: 'Search, filter, and organize by category',
-        desc: 'Filter by category or search entries in the monthly list, and manage custom categories anytime.',
-        icon: Calendar,
-      },
-    ],
-    tip: 'Each extra income adds money directly to the matching date’s jar without changing your base net income.',
-  },
-  {
     id: 7,
     tabLabel: '7. Settings & App',
     icon: Settings,
@@ -641,31 +648,56 @@ const STEPS_EN: StepInfo[] = [
 const STEPS_CA: StepInfo[] = [
   {
     id: 1,
-    tabLabel: '1. Ingrés',
+    tabLabel: '1. Ingrés Net',
     icon: Wallet,
-    title: 'Comencem organitzant els teus ingressos',
-    description: 'Carrega el teu ingrés net mensual disponible perquè NITA ordeni el teu pressupost del mes.',
+    title: 'El teu punt de partida: Ingrés Net Mensual',
+    description: 'La targeta blava superior mostra el total disponible del mes per organitzar estalvis, despeses fixes i variables.',
     highlights: [
       {
-        title: 'Què és l’ingrés net mensual?',
-        desc: 'És el diner total disponible amb què comptes durant el mes per organitzar compromisos i despeses.',
+        title: 'Què mostra aquesta targeta?',
+        desc: 'Mostra els diners totals disponibles al mes. És només de lectura i s’actualitza automàticament des d’Ingressos.',
         icon: Wallet,
       },
       {
-        title: 'On trobar-lo i editar-lo',
-        desc: 'A la targeta blava superior «Ingrés Net Mensual», toca el número al costat del llapis per escriure l’import.',
-        icon: Pencil,
+        title: 'Com es carrega l’ingrés del mes?',
+        desc: 'A la secció «Ingressos», toca «AFEGIR +» i tria «Ingrés Mensual» a Impacta a (per exemple, per al teu Sou).',
+        icon: TrendingUp,
       },
       {
-        title: 'Confirmació i càlcul del mes',
-        desc: 'Confirma amb ✓ o Enter. NITA resta despeses fixes i estalvi opcional per calcular les teves Despeses Variables.',
+        title: 'Càlcul automàtic de Despeses Variables',
+        desc: 'A partir d’aquest total, NITA resta el teu Estalvi i les Despeses Fixes i Obligacions per calcular els 5 pots.',
         icon: Check,
       },
     ],
   },
   {
     id: 2,
-    tabLabel: '2. Estalvi',
+    tabLabel: '2. Ingressos',
+    icon: TrendingUp,
+    title: 'Afegeix el teu sou i altres ingressos',
+    description: 'La secció Ingressos —situada abans dels 5 Pots— permet sumar diners a l’Ingrés Mensual o directament al Pot de la setmana.',
+    highlights: [
+      {
+        title: 'Tria import, categoria, data i destí',
+        desc: 'Toca «AFEGIR +» a Ingressos. Selecciona Sou, Interessos, Venda o Regal (o crea categories pròpies) i tria el dia al calendari.',
+        icon: TrendingUp,
+      },
+      {
+        title: 'Dues opcions a «Impacta a»',
+        desc: '«Ingrés Mensual» suma a l’Ingrés Net Mensual i recalcula el pressupost. «Pot de la setmana» suma directe al pot d’aquella data.',
+        icon: ArrowRight,
+      },
+      {
+        title: 'Cerca, filtres i categories pròpies',
+        desc: 'Filtra per categoria o cerca al llistat del mes i personalitza colors i categories quan vulguis.',
+        icon: Calendar,
+      },
+    ],
+    tip: 'En qualsevol import que introdueixis a l’app, el punt (.) funciona automàticament com a coma (,) per als decimals a tots els dispositius.',
+  },
+  {
+    id: 3,
+    tabLabel: '3. Estalvi',
     icon: PiggyBank,
     title: 'Separa primer el teu estalvi mensual',
     description: 'Separa un percentatge d’estalvi abans de dividir les despeses variables. Introdueix l’import desitjat o utilitza alguna de les dreceres.',
@@ -688,15 +720,15 @@ const STEPS_CA: StepInfo[] = [
     ],
   },
   {
-    id: 3,
-    tabLabel: '3. Venciments',
+    id: 4,
+    tabLabel: '4. Venciments',
     icon: Receipt,
     title: 'Organitza els teus compromisos mensuals',
-    description: 'Registra els teus pagaments recurrents per descomptar-los de l’ingrés i controlar cada venciment.',
+    description: 'Registra pagaments recurrents a Despeses Fixes i Obligacions per descomptar-los i controlar cada venciment.',
     highlights: [
       {
         title: 'Afegir despesa fixa i venciment',
-        desc: 'Toca «AFEGIR +» a Despeses Fixes i introdueix concepte, import, categoria i data al calendari del mes.',
+        desc: 'Toca «AFEGIR +» a Despeses Fixes i Obligacions i introdueix concepte, import, categoria i data al calendari del mes.',
         icon: Calendar,
       },
       {
@@ -713,8 +745,8 @@ const STEPS_CA: StepInfo[] = [
     tip: 'Si els compromisos es repeteixen cada mes, pots usar «Copiar del mes anterior» al peu de la pantalla.',
   },
   {
-    id: 4,
-    tabLabel: '4. Els 5 Pots',
+    id: 5,
+    tabLabel: '5. Els 5 Pots',
     icon: JarIcon,
     title: 'Coneix com NITA organitza el teu pressupost',
     description: 'El pressupost disponible per a despeses variables es divideix en 5 pots segons el calendari real del mes.',
@@ -742,15 +774,15 @@ const STEPS_CA: StepInfo[] = [
     ],
   },
   {
-    id: 5,
-    tabLabel: '5. Despeses Diàries',
+    id: 6,
+    tabLabel: '6. Despeses Diàries',
     icon: ShoppingBag,
     title: 'Registra els teus consums quotidians',
-    description: 'Apunta les teves compres diàries per descomptar-les del pot de la seva setmana i seguir el saldo.',
+    description: 'Apunta les compres a Despeses Diàries i Variables per descomptar-les del pot de la seva setmana i seguir el saldo.',
     highlights: [
       {
         title: 'Afegir data, import i categoria',
-        desc: 'Toca «AFEGIR +» a Consums Diaris, completa descripció, import, categoria i tria la data al calendari del mes.',
+        desc: 'Toca «AFEGIR +» a Despeses Diàries i Variables, completa descripció, import (el punt actua com a coma decimal), categoria i data.',
         icon: ShoppingBag,
       },
       {
@@ -767,31 +799,6 @@ const STEPS_CA: StepInfo[] = [
     tip: 'Pots registrar compres de dies anteriors triant la data exacta per mantenir els pots al dia.',
   },
   {
-    id: 6,
-    tabLabel: '6. Ingressos Extres',
-    icon: TrendingUp,
-    title: 'Suma diners extra directament als teus pots',
-    description: 'Registra cobraments addicionals, reemborsaments o ingressos eventuals per sumar diners al pot de la seva data.',
-    highlights: [
-      {
-        title: 'Afegir data, import i categoria',
-        desc: 'Toca «AFEGIR +» a Ingressos Extres, completa descripció, import, categoria i tria la data al calendari del mes.',
-        icon: TrendingUp,
-      },
-      {
-        title: 'Suma directa al pot corresponent',
-        desc: 'A diferència de les despeses diàries que resten, cada ingrés extra suma el seu import al pressupost i disponible d’aquell pot.',
-        icon: Check,
-      },
-      {
-        title: 'Cerca, filtra i organitza per categoria',
-        desc: 'Filtra per categoria o cerca moviments al llistat del mes i gestiona categories personalitzades.',
-        icon: Calendar,
-      },
-    ],
-    tip: 'Cada ingrés extra suma diners al pot de la data escollida sense alterar el teu ingrés net inicial.',
-  },
-  {
     id: 7,
     tabLabel: '7. Ajustos i App',
     icon: Settings,
@@ -804,31 +811,56 @@ const STEPS_CA: StepInfo[] = [
 const STEPS_PT: StepInfo[] = [
   {
     id: 1,
-    tabLabel: '1. Renda',
+    tabLabel: '1. Renda Líquida',
     icon: Wallet,
-    title: 'Vamos começar organizando sua renda',
-    description: 'Informe sua renda líquida mensal disponível para que o NITA organize seu orçamento do mês.',
+    title: 'Seu ponto de partida: Renda Líquida Mensal',
+    description: 'O cartão azul superior mostra o total disponível no mês para organizar sua poupança, despesas fixas e variáveis.',
     highlights: [
       {
-        title: 'O que é a renda líquida mensal?',
-        desc: 'É o valor total real disponível no mês para organizar seus compromissos e gastos.',
+        title: 'O que este cartão exibe?',
+        desc: 'Mostra o dinheiro total disponível no mês. Ele é somente leitura e é atualizado automaticamente a partir de Rendas.',
         icon: Wallet,
       },
       {
-        title: 'Onde encontrar e editar',
-        desc: 'No cartão azul superior «Renda Líquida Mensal», toque no número ao lado do lápis para digitar o valor.',
-        icon: Pencil,
+        title: 'Como informar a renda do mês?',
+        desc: 'Na seção «Rendas», toque em «ADICIONAR +» e escolha «Renda Mensal» em Impacta em (por exemplo, seu Salário).',
+        icon: TrendingUp,
       },
       {
-        title: 'Confirmação e cálculo do mês',
-        desc: 'Confirme com ✓ ou Enter. O NITA desconta gastos fixos e poupança opcional para calcular seus Gastos Variáveis.',
+        title: 'Cálculo automático de Despesas Variáveis',
+        desc: 'A partir desse total, o NITA desconta sua Poupança e as Despesas Fixas e Obrigações para calcular os 5 potes.',
         icon: Check,
       },
     ],
   },
   {
     id: 2,
-    tabLabel: '2. Poupança',
+    tabLabel: '2. Rendas',
+    icon: TrendingUp,
+    title: 'Registre seu salário e outras rendas',
+    description: 'A seção Rendas —posicionada antes de Os 5 Potes— permite somar na Renda Mensal ou direto no Frasco da semana.',
+    highlights: [
+      {
+        title: 'Informe valor, categoria, data e destino',
+        desc: 'Toque em «ADICIONAR +» em Rendas. Escolha Salário, Juros, Venda ou Presente (ou crie categorias) e selecione o dia.',
+        icon: TrendingUp,
+      },
+      {
+        title: 'Duas opções em «Impacta em»',
+        desc: '«Renda Mensal» soma na Renda Líquida Mensal e recalcula o orçamento. «Frasco da semana» soma direto no pote daquela data.',
+        icon: ArrowRight,
+      },
+      {
+        title: 'Busca, filtros e categorias próprias',
+        desc: 'Filtre por categoria ou pesquise na lista do mês e personalize cores e categorias quando quiser.',
+        icon: Calendar,
+      },
+    ],
+    tip: 'Ao digitar qualquer valor no app, o ponto (.) funciona automaticamente como vírgula (,) para os decimais em todos os dispositivos.',
+  },
+  {
+    id: 3,
+    tabLabel: '3. Poupança',
     icon: PiggyBank,
     title: 'Separe primeiro sua poupança mensal',
     description: 'Reserve uma porcentagem de poupança antes de dividir as despesas variáveis. Digite o valor desejado ou utilize algum dos atalhos.',
@@ -851,15 +883,15 @@ const STEPS_PT: StepInfo[] = [
     ],
   },
   {
-    id: 3,
-    tabLabel: '3. Vencimentos',
+    id: 4,
+    tabLabel: '4. Vencimentos',
     icon: Receipt,
     title: 'Organize seus compromissos mensais',
-    description: 'Registre seus gastos fixos para descontá-los da renda e acompanhar cada data de vencimento.',
+    description: 'Registre pagamentos recorrentes em Despesas Fixas e Obrigações para descontá-los e acompanhar cada vencimento.',
     highlights: [
       {
         title: 'Adicionar gasto fixo e vencimento',
-        desc: 'Toque em «ADICIONAR +» em Gastos Fixos e informe descrição, valor, categoria e data no calendário do mês.',
+        desc: 'Toque em «ADICIONAR +» em Despesas Fixas e Obrigações e informe descrição, valor, categoria e data no calendário.',
         icon: Calendar,
       },
       {
@@ -876,8 +908,8 @@ const STEPS_PT: StepInfo[] = [
     tip: 'Se os compromissos se repetem todo mês, use «Copiar do mês anterior» no rodapé da tela.',
   },
   {
-    id: 4,
-    tabLabel: '4. Os 5 Potes',
+    id: 5,
+    tabLabel: '5. Os 5 Potes',
     icon: JarIcon,
     title: 'Conheça como o NITA organiza seu orçamento',
     description: 'O orçamento disponível para gastos variáveis é dividido em 5 potes conforme o calendário real do mês.',
@@ -905,15 +937,15 @@ const STEPS_PT: StepInfo[] = [
     ],
   },
   {
-    id: 5,
-    tabLabel: '5. Gastos Diários',
+    id: 6,
+    tabLabel: '6. Gastos Diários',
     icon: ShoppingBag,
     title: 'Registre seus consumos do dia a dia',
-    description: 'Anote suas compras diárias para descontar do pote da semana correspondente e acompanhar seu saldo.',
+    description: 'Anote suas compras em Gastos Diários e Variáveis para descontar do pote da semana correspondente e acompanhar seu saldo.',
     highlights: [
       {
         title: 'Informar data, valor e categoria',
-        desc: 'Toque em «ADICIONAR +» em Gastos Diários, preencha descrição, valor, categoria e escolha a data no calendário.',
+        desc: 'Toque em «ADICIONAR +» em Gastos Diários e Variáveis, preencha descrição, valor (o ponto funciona como vírgula decimal), categoria e data.',
         icon: ShoppingBag,
       },
       {
@@ -930,31 +962,6 @@ const STEPS_PT: StepInfo[] = [
     tip: 'Você pode registrar compras de dias anteriores escolhendo a data exata para manter seus potes atualizados.',
   },
   {
-    id: 6,
-    tabLabel: '6. Renda Extra',
-    icon: TrendingUp,
-    title: 'Some dinheiro extra direto nos seus potes',
-    description: 'Registre ganhos extras, reembolsos ou bônus para somar saldo diretamente ao pote daquela data.',
-    highlights: [
-      {
-        title: 'Informar data, valor e categoria',
-        desc: 'Toque em «ADICIONAR +» em Renda Extra, preencha descrição, valor, categoria e escolha a data no calendário.',
-        icon: TrendingUp,
-      },
-      {
-        title: 'Soma direta no pote correspondente',
-        desc: 'Ao contrário dos gastos diários que subtraem, cada renda extra soma seu valor ao orçamento e disponível daquele pote.',
-        icon: Check,
-      },
-      {
-        title: 'Pesquise, filtre e organize por categoria',
-        desc: 'Filtre por categoria ou pesquise lançamentos na lista do mês e gerencie categorias personalizadas.',
-        icon: Calendar,
-      },
-    ],
-    tip: 'Cada renda extra soma saldo ao pote da data escolhida sem alterar sua renda líquida inicial.',
-  },
-  {
     id: 7,
     tabLabel: '7. Ajustes e App',
     icon: Settings,
@@ -967,31 +974,56 @@ const STEPS_PT: StepInfo[] = [
 const STEPS_FR: StepInfo[] = [
   {
     id: 1,
-    tabLabel: '1. Revenu',
+    tabLabel: '1. Revenu Net',
     icon: Wallet,
-    title: 'Commençons par organiser vos revenus',
-    description: 'Saisissez votre revenu net mensuel disponible pour que NITA structure votre budget du mois.',
+    title: 'Votre point de départ : Revenu Net Mensuel',
+    description: 'La carte bleue supérieure indique le montant total disponible ce mois-ci pour organiser épargne, charges fixes et variables.',
     highlights: [
       {
-        title: 'Qu’est-ce que le revenu net mensuel ?',
-        desc: 'C’est le montant total disponible ce mois-ci pour organiser vos charges et vos dépenses.',
+        title: 'Que montre cette carte ?',
+        desc: 'Elle affiche le revenu mensuel total disponible. Elle est en lecture seule et se met à jour automatiquement depuis Revenus.',
         icon: Wallet,
       },
       {
-        title: 'Où le trouver et le modifier',
-        desc: 'Sur la carte bleue supérieure « Revenu Net Mensuel », touchez le montant à côté du crayon pour le saisir.',
-        icon: Pencil,
+        title: 'Comment alimenter le revenu du mois ?',
+        desc: 'Dans la section « Revenus », touchez « AJOUTER + » et sélectionnez « Revenu Mensuel » dans Impacte sur (ex. : votre Salaire).',
+        icon: TrendingUp,
       },
       {
-        title: 'Validation et calcul du mois',
-        desc: 'Validez avec ✓ ou Entrée. NITA déduit vos dépenses fixes et votre épargne optionnelle pour calculer vos Dépenses Variables.',
+        title: 'Calcul automatique des Dépenses Variables',
+        desc: 'À partir de ce total, NITA déduit votre Épargne et vos Dépenses Fixes et Obligations pour répartir le reste dans les 5 bocaux.',
         icon: Check,
       },
     ],
   },
   {
     id: 2,
-    tabLabel: '2. Épargne',
+    tabLabel: '2. Revenus',
+    icon: TrendingUp,
+    title: 'Saisissez votre salaire et autres revenus',
+    description: 'La section Revenus —placée avant Les 5 Bocaux— permet d’ajouter au Revenu Mensuel ou directement au Bocal de la semaine.',
+    highlights: [
+      {
+        title: 'Montant, catégorie, date et impact',
+        desc: 'Touchez « AJOUTER + » dans Revenus. Choisissez Salaire, Intérêts, Vente ou Cadeau (ou créez vos catégories) et le jour.',
+        icon: TrendingUp,
+      },
+      {
+        title: 'Deux options dans « Impacte sur »',
+        desc: '« Revenu Mensuel » augmente le Revenu Net Mensuel et recalcule tout le budget. « Bocal de la semaine » crédite uniquement ce bocal.',
+        icon: ArrowRight,
+      },
+      {
+        title: 'Recherche, filtres et catégories',
+        desc: 'Filtrez par catégorie ou recherchez dans votre liste mensuelle et gérez vos catégories personnalisées.',
+        icon: Calendar,
+      },
+    ],
+    tip: 'Pour tout montant saisi dans l’application, le point (.) fonctionne automatiquement comme une virgule décimale (,) sur tous les appareils.',
+  },
+  {
+    id: 3,
+    tabLabel: '3. Épargne',
     icon: PiggyBank,
     title: 'Mettez d’abord votre épargne de côté',
     description: 'Mettez de côté un pourcentage d’épargne avant de répartir les dépenses variables. Saisissez le montant souhaité ou utilisez l’un des raccourcis.',
@@ -1014,15 +1046,15 @@ const STEPS_FR: StepInfo[] = [
     ],
   },
   {
-    id: 3,
-    tabLabel: '3. Échéances',
+    id: 4,
+    tabLabel: '4. Échéances',
     icon: Receipt,
     title: 'Organisez vos engagements mensuels',
-    description: 'Enregistrez vos paiements récurrents pour les déduire du revenu et suivre chaque échéance.',
+    description: 'Enregistrez vos paiements récurrents dans Dépenses Fixes et Obligations pour les déduire et suivre chaque échéance.',
     highlights: [
       {
         title: 'Ajouter dépense fixe et échéance',
-        desc: 'Touchez « AJOUTER + » dans Dépenses Fixes et saisissez libellé, montant, catégorie et date dans le calendrier.',
+        desc: 'Touchez « AJOUTER + » dans Dépenses Fixes et Obligations et saisissez libellé, montant, catégorie et date dans le calendrier.',
         icon: Calendar,
       },
       {
@@ -1039,8 +1071,8 @@ const STEPS_FR: StepInfo[] = [
     tip: 'Si vos charges se répètent chaque mois, utilisez « Copier du mois précédent » en bas de l’écran.',
   },
   {
-    id: 4,
-    tabLabel: '4. Les 5 Bocaux',
+    id: 5,
+    tabLabel: '5. Les 5 Bocaux',
     icon: JarIcon,
     title: 'Découvrez comment NITA organise votre budget',
     description: 'Votre budget disponible pour les dépenses variables est réparti en 5 bocaux selon le calendrier réel du mois.',
@@ -1068,15 +1100,15 @@ const STEPS_FR: StepInfo[] = [
     ],
   },
   {
-    id: 5,
-    tabLabel: '5. Dépenses Quotidiennes',
+    id: 6,
+    tabLabel: '6. Dépenses Quotidiennes',
     icon: ShoppingBag,
     title: 'Enregistrez vos achats quotidiens',
-    description: 'Notez vos dépenses de tous les jours pour les déduire du bocal de la semaine correspondante.',
+    description: 'Notez vos achats dans Dépenses Quotidiennes et Variables pour les déduire du bocal de la semaine correspondante.',
     highlights: [
       {
         title: 'Saisir date, montant et catégorie',
-        desc: 'Touchez « AJOUTER + » dans Dépenses Quotidiennes, saisissez libellé, montant, catégorie et la date dans le calendrier.',
+        desc: 'Touchez « AJOUTER + » dans Dépenses Quotidiennes et Variables, saisissez libellé, montant (le point agit comme virgule décimale), catégorie et date.',
         icon: ShoppingBag,
       },
       {
@@ -1086,36 +1118,11 @@ const STEPS_FR: StepInfo[] = [
       },
       {
         title: 'Alertes visuelles en cas de dépassement',
-        desc: 'Si un bocal dépasse son budget, NITA le signale en rouge et vous permet de rééquilibrer les bocaux suivants si vous le souhaitez.',
+        desc: 'Si un bocal dépasse son budget, NITA l’affiche en rouge et vous permet de redistribuer l’écart si vous le souhaitez.',
         icon: AlertTriangle,
       },
     ],
     tip: 'Vous pouvez saisir un achat passé en choisissant sa date exacte afin de garder vos bocaux à jour.',
-  },
-  {
-    id: 6,
-    tabLabel: '6. Revenus Extras',
-    icon: TrendingUp,
-    title: 'Ajoutez de l’argent en plus à vos bocaux',
-    description: 'Enregistrez primes, remboursements ou revenus ponctuels pour augmenter directement le bocal de la date choisie.',
-    highlights: [
-      {
-        title: 'Indiquez date, montant et catégorie',
-        desc: 'Appuyez sur « AJOUTER + » dans Revenus Extras, saisissez description, montant, catégorie et choisissez le jour.',
-        icon: TrendingUp,
-      },
-      {
-        title: 'Ajout direct au bocal correspondant',
-        desc: 'Contrairement aux dépenses qui déduisent, chaque revenu extra s’ajoute au budget et au disponible du bocal de cette date.',
-        icon: Check,
-      },
-      {
-        title: 'Recherche, filtre et catégories',
-        desc: 'Filtrez par catégorie ou recherchez dans votre liste mensuelle et gérez vos catégories personnalisées.',
-        icon: Calendar,
-      },
-    ],
-    tip: 'Chaque revenu extra augmente le bocal de la date choisie sans modifier votre revenu net de départ.',
   },
   {
     id: 7,
@@ -1130,31 +1137,56 @@ const STEPS_FR: StepInfo[] = [
 const STEPS_IT: StepInfo[] = [
   {
     id: 1,
-    tabLabel: '1. Entrate',
+    tabLabel: '1. Reddito Netto',
     icon: Wallet,
-    title: 'Iniziamo organizzando le tue entrate',
-    description: 'Inserisci il tuo reddito netto mensile disponibile affinché NITA organizzi il budget del mese.',
+    title: 'Il tuo punto di partenza: Reddito Netto Mensile',
+    description: 'La scheda blu in alto mostra il totale disponibile del mese per organizzare risparmi, spese fisse e variabili.',
     highlights: [
       {
-        title: 'Cos’è il reddito netto mensile?',
-        desc: 'È il denaro reale totale disponibile nel mese per organizzare impegni e spese.',
+        title: 'Cosa mostra questa scheda?',
+        desc: 'Indica il denaro reale totale disponibile nel mese. È di sola lettura e si aggiorna automaticamente dalla sezione Entrate.',
         icon: Wallet,
       },
       {
-        title: 'Dove trovarlo e modificarlo',
-        desc: 'Nella scheda blu in alto «Reddito Netto Mensile», tocca l’importo accanto alla matita per scrivere il valore.',
-        icon: Pencil,
+        title: 'Come caricare il reddito del mese?',
+        desc: 'Nella sezione «Entrate», tocca «AGGIUNGI +» e scegli «Reddito Mensile» in Impatta su (ad esempio per il tuo Stipendio).',
+        icon: TrendingUp,
       },
       {
-        title: 'Conferma e calcolo del mese',
-        desc: 'Conferma con ✓ o Invio. NITA sottrae le spese fisse e il risparmio opzionale per calcolare le Spese Variabili.',
+        title: 'Calcolo automatico delle Spese Variabili',
+        desc: 'Da questo totale, NITA sottrae Risparmio e Spese Fisse e Obblighi per suddividere il resto nei 5 barattoli.',
         icon: Check,
       },
     ],
   },
   {
     id: 2,
-    tabLabel: '2. Risparmio',
+    tabLabel: '2. Entrate',
+    icon: TrendingUp,
+    title: 'Registra stipendio e altre entrate',
+    description: 'La sezione Entrate —posizionata prima dei 5 Barattoli— permette di aggiungere al Reddito Mensile o al Barattolo della settimana.',
+    highlights: [
+      {
+        title: 'Importo, categoria, data e destinazione',
+        desc: 'Tocca «AGGIUNGI +» in Entrate. Scegli tra Stipendio, Interessi, Vendita o Regalo (o creane di nuove) e indica il giorno.',
+        icon: TrendingUp,
+      },
+      {
+        title: 'Due scelte in «Impatta su»',
+        desc: '«Reddito Mensile» somma al Reddito Netto Mensile e ricalcola il budget. «Barattolo della settimana» somma direttamente a quella data.',
+        icon: ArrowRight,
+      },
+      {
+        title: 'Cerca, filtra e categorie personalizzate',
+        desc: 'Filtra per categoria o cerca nell’elenco del mese e gestisci le categorie e i colori personalizzati.',
+        icon: Calendar,
+      },
+    ],
+    tip: 'In qualsiasi importo inserito nell’app, il punto (.) funziona automaticamente come virgola (,) per i decimali su tutti i dispositivi.',
+  },
+  {
+    id: 3,
+    tabLabel: '3. Risparmio',
     icon: PiggyBank,
     title: 'Accantona prima il tuo risparmio mensile',
     description: 'Accantona una percentuale di risparmio prima di suddividere le spese variabili. Inserisci l’importo desiderato o utilizza una delle scorciatoie.',
@@ -1177,15 +1209,15 @@ const STEPS_IT: StepInfo[] = [
     ],
   },
   {
-    id: 3,
-    tabLabel: '3. Scadenze',
+    id: 4,
+    tabLabel: '4. Scadenze',
     icon: Receipt,
     title: 'Organizza i tuoi impegni mensili',
-    description: 'Registra le spese fisse per detrarle dal reddito e tenere sotto controllo ogni scadenza.',
+    description: 'Registra pagamenti ricorrenti in Spese Fisse e Obblighi per detrarli e tenere sotto controllo ogni scadenza.',
     highlights: [
       {
         title: 'Aggiungi spesa fissa e scadenza',
-        desc: 'Tocca «AGGIUNGI +» in Spese Fisse e inserisci descrizione, importo, categoria e data nel calendario del mese.',
+        desc: 'Tocca «AGGIUNGI +» in Spese Fisse e Obblighi e inserisci descrizione, importo, categoria e data nel calendario del mese.',
         icon: Calendar,
       },
       {
@@ -1202,8 +1234,8 @@ const STEPS_IT: StepInfo[] = [
     tip: 'Se gli impegni si ripetono ogni mese, usa «Copia dal mese precedente» in fondo alla pagina.',
   },
   {
-    id: 4,
-    tabLabel: '4. I 5 Barattoli',
+    id: 5,
+    tabLabel: '5. I 5 Barattoli',
     icon: JarIcon,
     title: 'Scopri come NITA organizza il tuo budget',
     description: 'Il budget disponibile per le spese variabili viene suddiviso in 5 barattoli secondo il calendario reale del mese.',
@@ -1231,15 +1263,15 @@ const STEPS_IT: StepInfo[] = [
     ],
   },
   {
-    id: 5,
-    tabLabel: '5. Spese Giornaliere',
+    id: 6,
+    tabLabel: '6. Spese Giornaliere',
     icon: ShoppingBag,
     title: 'Registra i tuoi consumi quotidiani',
-    description: 'Annota gli acquisti di ogni giorno per scalarli dal barattolo della rispettiva settimana.',
+    description: 'Annota gli acquisti in Spese Giornaliere e Variabili per scalarli dal barattolo della rispettiva settimana.',
     highlights: [
       {
         title: 'Inserisci data, importo e categoria',
-        desc: 'Tocca «AGGIUNGI +» in Spese Giornaliere, inserisci descrizione, importo, categoria e scegli la data nel calendario.',
+        desc: 'Tocca «AGGIUNGI +» in Spese Giornaliere e Variabili, inserisci descrizione, importo (il punto funge da virgola decimale), categoria e data.',
         icon: ShoppingBag,
       },
       {
@@ -1256,31 +1288,6 @@ const STEPS_IT: StepInfo[] = [
     tip: 'Puoi registrare acquisti di giorni precedenti selezionando la data esatta per mantenere i barattoli aggiornati.',
   },
   {
-    id: 6,
-    tabLabel: '6. Entrate Extra',
-    icon: TrendingUp,
-    title: 'Aggiungi denaro extra ai tuoi barattoli',
-    description: 'Registra bonus, rimborsi o entrate aggiuntive per sommare saldo direttamente al barattolo di quella data.',
-    highlights: [
-      {
-        title: 'Inserisci data, importo e categoria',
-        desc: 'Tocca «AGGIUNGI +» in Entrate Extra, compila descrizione, importo, categoria e scegli la data nel calendario.',
-        icon: TrendingUp,
-      },
-      {
-        title: 'Somma diretta al barattolo della data',
-        desc: 'A differenza delle spese che sottraggono, ogni entrata extra aggiunge il proprio importo al budget e al disponibile.',
-        icon: Check,
-      },
-      {
-        title: 'Cerca, filtra e organizza per categoria',
-        desc: 'Filtra per categoria o cerca nell’elenco del mese e gestisci le categorie personalizzate.',
-        icon: Calendar,
-      },
-    ],
-    tip: 'Ogni entrata extra aumenta il barattolo della data scelta senza alterare il reddito netto iniziale.',
-  },
-  {
     id: 7,
     tabLabel: '7. Impostazioni & App',
     icon: Settings,
@@ -1293,31 +1300,56 @@ const STEPS_IT: StepInfo[] = [
 const STEPS_DE: StepInfo[] = [
   {
     id: 1,
-    tabLabel: '1. Einkommen',
+    tabLabel: '1. Nettoeinkommen',
     icon: Wallet,
-    title: 'Starten wir mit Ihren Einnahmen',
-    description: 'Tragen Sie Ihr monatliches Nettoeinkommen ein, damit NITA Ihr Monatsbudget strukturiert.',
+    title: 'Ihr Startpunkt: Monatliches Nettoeinkommen',
+    description: 'Die blaue Karte oben zeigt Ihren verfügbaren Monatsbetrag zur Planung von Ersparnissen, Fixkosten und variablen Ausgaben.',
     highlights: [
       {
-        title: 'Was ist das Nettoeinkommen?',
-        desc: 'Es ist der gesamte im Monat verfügbare Betrag, mit dem Sie Verpflichtungen und Ausgaben planen.',
+        title: 'Was zeigt diese Karte an?',
+        desc: 'Sie zeigt Ihr gesamtes verfügbares Monatseinkommen. Sie ist schreibgeschützt und aktualisiert sich automatisch über Einnahmen.',
         icon: Wallet,
       },
       {
-        title: 'Wo Sie es finden und ändern',
-        desc: 'Tippen Sie in der blauen Karte „Monatliches Nettoeinkommen“ auf den Betrag neben dem Stift-Symbol.',
-        icon: Pencil,
+        title: 'Wie wird das Monatseinkommen erfasst?',
+        desc: 'Tippen Sie unter „Einnahmen“ auf „HINZUFÜGEN +“ und wählen Sie bei Wirkt sich aus auf „Monatseinkommen“ (z. B. für Ihr Gehalt).',
+        icon: TrendingUp,
       },
       {
-        title: 'Bestätigen und Monatsaufteilung',
-        desc: 'Bestätigen Sie mit ✓ oder Enter. NITA zieht Fixkosten und optionales Sparen ab und zeigt Ihre variablen Ausgaben.',
+        title: 'Automatische Berechnung der variablen Ausgaben',
+        desc: 'Von diesem Betrag zieht NITA Ersparnis und Fixkosten & Pflichten ab, um die 5 Gläser zu berechnen.',
         icon: Check,
       },
     ],
   },
   {
     id: 2,
-    tabLabel: '2. Sparen',
+    tabLabel: '2. Einnahmen',
+    icon: TrendingUp,
+    title: 'Gehalt und weitere Einnahmen erfassen',
+    description: 'Der Bereich Einnahmen —vor Die 5 Gläser platziert— addiert wahlweise zum Monatseinkommen oder direkt zum Wochentopf.',
+    highlights: [
+      {
+        title: 'Betrag, Kategorie, Datum und Ziel wählen',
+        desc: 'Tippen Sie bei Einnahmen auf „HINZUFÜGEN +“, wählen Sie Gehalt, Zinsen, Verkauf oder Geschenk (oder eigene Kategorien) und den Tag.',
+        icon: TrendingUp,
+      },
+      {
+        title: 'Zwei Optionen bei „Wirkt sich aus auf“',
+        desc: '„Monatseinkommen“ erhöht Ihr Nettoeinkommen und berechnet alles neu. „Wochentopf“ bucht direkt in das Glas dieses Datums.',
+        icon: ArrowRight,
+      },
+      {
+        title: 'Suchen, filtern & Kategorien verwalten',
+        desc: 'Filtern Sie nach Kategorie, durchsuchen Sie die Monatsliste und passen Sie Farben und eigene Kategorien an.',
+        icon: Calendar,
+      },
+    ],
+    tip: 'Bei jedem Betragsfeld in der App funktioniert der Punkt (.) automatisch als Dezimalkomma (,) auf allen Geräten.',
+  },
+  {
+    id: 3,
+    tabLabel: '3. Sparen',
     icon: PiggyBank,
     title: 'Legen Sie zuerst Ihre monatliche Ersparnis fest',
     description: 'Lege eine Sparquote zurück, bevor du variable Ausgaben aufteilst. Gib den gewünschten Betrag ein oder nutze eine der Verknüpfungen.',
@@ -1340,15 +1372,15 @@ const STEPS_DE: StepInfo[] = [
     ],
   },
   {
-    id: 3,
-    tabLabel: '3. Fälligkeiten',
+    id: 4,
+    tabLabel: '4. Fälligkeiten',
     icon: Receipt,
     title: 'Organisieren Sie Ihre monatlichen Fixkosten',
-    description: 'Erfassen Sie wiederkehrende Zahlungen, um sie direkt abzuziehen und Termine im Blick zu behalten.',
+    description: 'Erfassen Sie wiederkehrende Zahlungen unter Fixkosten & Pflichten, um sie abzuziehen und Termine im Blick zu behalten.',
     highlights: [
       {
         title: 'Fixkosten und Fälligkeit erfassen',
-        desc: 'Tippen Sie auf „HINZUFÜGEN +“ bei Fixkosten und geben Sie Zweck, Betrag, Kategorie und Datum im Kalender ein.',
+        desc: 'Tippen Sie auf „HINZUFÜGEN +“ bei Fixkosten & Pflichten und geben Sie Zweck, Betrag, Kategorie und Datum im Kalender ein.',
         icon: Calendar,
       },
       {
@@ -1365,8 +1397,8 @@ const STEPS_DE: StepInfo[] = [
     tip: 'Wiederkehrende Ausgaben lassen sich unten auf der Seite mit „Vom Vormonat kopieren“ schnell übernehmen.',
   },
   {
-    id: 4,
-    tabLabel: '4. Die 5 Gläser',
+    id: 5,
+    tabLabel: '5. Die 5 Gläser',
     icon: JarIcon,
     title: 'So strukturiert NITA Ihr Budget',
     description: 'Das Budget für variable Ausgaben wird anhand des echten Monatskalenders auf 5 Gläser verteilt.',
@@ -1394,15 +1426,15 @@ const STEPS_DE: StepInfo[] = [
     ],
   },
   {
-    id: 5,
-    tabLabel: '5. Tägliche Ausgaben',
+    id: 6,
+    tabLabel: '6. Tägliche Ausgaben',
     icon: ShoppingBag,
     title: 'Erfassen Sie Ihre täglichen Ausgaben',
-    description: 'Notieren Sie alltägliche Einkäufe, damit sie automatisch vom passenden Wochenglas abgezogen werden.',
+    description: 'Notieren Sie Einkäufe unter Tägliche & Variable Ausgaben, damit sie automatisch vom passenden Wochenglas abgezogen werden.',
     highlights: [
       {
         title: 'Datum, Betrag und Kategorie wählen',
-        desc: 'Tippen Sie bei Täglichen Ausgaben auf „HINZUFÜGEN +“, füllen Sie Beschreibung, Betrag, Kategorie und Kalenderdatum aus.',
+        desc: 'Tippen Sie bei Tägliche & Variable Ausgaben auf „HINZUFÜGEN +“ und tragen Beschreibung, Betrag (Punkt wirkt als Komma), Kategorie und Datum ein.',
         icon: ShoppingBag,
       },
       {
@@ -1417,31 +1449,6 @@ const STEPS_DE: StepInfo[] = [
       },
     ],
     tip: 'Auch frühere Einkäufe lassen sich mit ihrem genauen Datum erfassen, damit jedes Glas aktuell bleibt.',
-  },
-  {
-    id: 6,
-    tabLabel: '6. Zusatzeinnahmen',
-    icon: TrendingUp,
-    title: 'Zusätzliches Geld direkt zu Gläsern addieren',
-    description: 'Erfassen Sie Boni, Rückerstattungen oder Nebeneinkünfte, um das Glas des gewählten Datums direkt zu erhöhen.',
-    highlights: [
-      {
-        title: 'Datum, Betrag und Kategorie wählen',
-        desc: 'Tippen Sie bei Zusatzeinnahmen auf „HINZUFÜGEN +“ und tragen Sie Beschreibung, Betrag, Kategorie und Datum ein.',
-        icon: TrendingUp,
-      },
-      {
-        title: 'Direkte Gutschrift im passenden Glas',
-        desc: 'Im Gegensatz zu Ausgaben erhöht jede Zusatzeinnahme direkt Budget und verfügbares Guthaben dieses Zeitraums.',
-        icon: Check,
-      },
-      {
-        title: 'Suchen, filtern & Kategorien verwalten',
-        desc: 'Filtern Sie nach Kategorie, durchsuchen Sie die Monatsliste und legen Sie eigene Kategorien an.',
-        icon: Calendar,
-      },
-    ],
-    tip: 'Jede Zusatzeinnahme erhöht das Glas des gewählten Datums, ohne Ihr Grundnettoeinkommen zu verändern.',
   },
   {
     id: 7,
@@ -1471,12 +1478,11 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [activeStepIndex, setActiveStepIndex] = useState(0);
 
   // Interactive micro-preview states local to the guide (never touch real user data)
-  const [demoIncomeEditing, setDemoIncomeEditing] = useState(false);
-  const [demoIncomeValue, setDemoIncomeValue] = useState<string | null>(null);
   const [demoSavingsRate, setDemoSavingsRate] = useState<number>(20);
   const [demoExpensePaid, setDemoExpensePaid] = useState(false);
   const [demoExtraPos, setDemoExtraPos] = useState<'start' | 'end'>('start');
   const [demoExtraBoost, setDemoExtraBoost] = useState<number>(20000);
+  const [demoExtraImpact, setDemoExtraImpact] = useState<'income' | 'jar'>('income');
 
   // Transición suave compatible con Tailwind estándar al cambiar de paso
   const prevStepRef = useRef(0);
@@ -1492,12 +1498,11 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       prevStepRef.current = 0;
       setIsStepEntering(false);
       setActiveStepIndex(0);
-      setDemoIncomeEditing(false);
-      setDemoIncomeValue(null);
       setDemoSavingsRate(20);
       setDemoExpensePaid(false);
       setDemoExtraPos('start');
       setDemoExtraBoost(20000);
+      setDemoExtraImpact('income');
     }
   }, [isOpen]);
 
@@ -1632,8 +1637,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
     return `$ ${formatted}`;
   };
 
-  // Representación visual interactiva de los 5 Frascos (Paso 3)
-  // Suma total asignada: $70.000 + $120.000 + $120.000 + $120.000 + $120.000 = $550.000 (coincide con Paso 1)
+  // Representación visual interactiva de los 5 Frascos (Paso 5)
   const demoWeeklyJars = [
     {
       id: 1,
@@ -1731,7 +1735,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
           </button>
         </div>
 
-        {/* Navegación por 5 pestañas */}
+        {/* Navegación por 7 pestañas */}
         <div
           ref={tabsContainerRef}
           role="tablist"
@@ -1804,60 +1808,15 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     <span>{t.netIncome}</span>
                   </span>
                   <span className="text-[11px] font-semibold text-sky-100">
-                    {demoIncomeEditing ? uiCopy.step1DemoConfirmHint : uiCopy.step1DemoEditHint}
+                    {uiCopy.step1ReadOnlyHint}
                   </span>
                 </div>
 
-                {demoIncomeEditing ? (
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!demoIncomeValue || !demoIncomeValue.trim()) {
-                        setDemoIncomeValue(uiCopy.step1DemoAmount);
-                      }
-                      setDemoIncomeEditing(false);
-                    }}
-                    className="flex items-center gap-2 max-w-xs"
-                  >
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={demoIncomeValue ?? uiCopy.step1DemoAmount}
-                      onChange={(e) => setDemoIncomeValue(e.target.value)}
-                      onFocus={(e) => e.target.select()}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape') {
-                          e.stopPropagation();
-                          setDemoIncomeEditing(false);
-                        }
-                      }}
-                      aria-label={t.netIncome}
-                      autoFocus
-                      className="flex-1 min-w-0 bg-white text-slate-900 rounded-xl px-3 py-1.5 text-base font-black tabular-nums focus:outline-hidden focus:ring-2 focus:ring-sky-300"
-                    />
-                    <button
-                      type="submit"
-                      className="min-w-[40px] min-h-[40px] bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl flex items-center justify-center cursor-pointer transition-colors shrink-0"
-                      aria-label={t.confirmAmount}
-                    >
-                      <Check className="w-4 h-4" />
-                    </button>
-                  </form>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDemoIncomeValue((prev) => prev && prev.trim() ? prev : uiCopy.step1DemoAmount);
-                      setDemoIncomeEditing(true);
-                    }}
-                    className="group flex items-center gap-2 text-left cursor-pointer focus-visible:outline-hidden"
-                  >
-                    <span className="text-2xl sm:text-3xl font-black tracking-tight tabular-nums group-hover:underline underline-offset-4 decoration-white/50">
-                      {demoIncomeValue && demoIncomeValue.trim() ? demoIncomeValue : uiCopy.step1DemoAmount}
-                    </span>
-                    <Pencil className="w-4 h-4 text-sky-200 group-hover:text-white transition-colors" />
-                  </button>
-                )}
+                <div>
+                  <span className="text-2xl sm:text-3xl font-black tracking-tight tabular-nums block">
+                    {uiCopy.step1DemoAmount}
+                  </span>
+                </div>
 
                 <div className="pt-2.5 border-t border-white/20 flex items-center justify-between gap-2 text-xs">
                   <span className="text-blue-100 font-semibold">{t.variableExpenses}</span>
@@ -1866,7 +1825,138 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               </div>
             )}
 
-            {currentStep.id === 2 && (
+            {currentStep.id === 2 && (() => {
+              const baseIncome = 1000000;
+              const baseJarAvailable = 45000;
+              const updatedIncome = baseIncome + demoExtraBoost;
+              const updatedJarAvailable = baseJarAvailable + demoExtraBoost;
+              const isIncomeTarget = demoExtraImpact === 'income';
+              return (
+                <div className="rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <div className="p-1.5 rounded-lg bg-teal-100/80 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400">
+                        <TrendingUp className="w-4 h-4" />
+                      </div>
+                      <span className="text-xs font-black text-slate-900 dark:text-white">
+                        {t.extraIncomesTitle}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {[0, 20000, 50000].map((val) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => setDemoExtraBoost(val)}
+                          className={`py-1 px-2 rounded-lg text-[10px] font-bold tabular-nums transition-colors cursor-pointer ${
+                            demoExtraBoost === val
+                              ? 'bg-teal-600 text-white'
+                              : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                          }`}
+                        >
+                          {val === 0 ? '$ 0' : `+${formatDemoMoney(val)}`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Selector interactivo de Impacta en: Ingreso Mensual vs Frasco de la semana */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setDemoExtraImpact('income')}
+                      className={`px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer flex items-center gap-2 ${
+                        isIncomeTarget
+                          ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 text-blue-900 dark:text-blue-100'
+                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/70'
+                      }`}
+                    >
+                      <Wallet className={`w-3.5 h-3.5 shrink-0 ${isIncomeTarget ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'}`} />
+                      <span className="text-[11px] font-extrabold truncate">{t.extraIncomeImpactIncomeLabel}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDemoExtraImpact('jar')}
+                      className={`px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer flex items-center gap-2 ${
+                        !isIncomeTarget
+                          ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-500 text-teal-900 dark:text-teal-100'
+                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/70'
+                      }`}
+                    >
+                      <JarIcon className={`w-3.5 h-3.5 shrink-0 ${!isIncomeTarget ? 'text-teal-600 dark:text-teal-400' : 'text-slate-400'}`} />
+                      <span className="text-[11px] font-extrabold truncate">{t.extraIncomeImpactJarLabel}</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+                    <div className="flex-1 rounded-xl bg-white dark:bg-slate-800 border border-teal-200 dark:border-teal-800/70 px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white block truncate">
+                          {isIncomeTarget ? uiCopy.step2DemoSalaryExample : uiCopy.step2DemoExtraExample}
+                        </span>
+                        <span className="text-[11px] text-teal-700 dark:text-teal-400 block truncate">
+                          {isIncomeTarget ? t.extraIncomeImpactIncomeLabel : t.extraIncomeImpactJarLabel}
+                        </span>
+                      </div>
+                      <span className="text-xs font-black text-teal-700 dark:text-teal-400 tabular-nums shrink-0">
+                        +{formatDemoMoney(demoExtraBoost)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-center text-teal-600 dark:text-teal-400 shrink-0">
+                      <ArrowRight className="hidden sm:block w-4 h-4" />
+                      <ArrowDown className="sm:hidden w-4 h-4" />
+                    </div>
+
+                    {isIncomeTarget ? (
+                      <div className="flex-1 rounded-xl bg-blue-50/80 dark:bg-blue-950/35 border border-blue-300 dark:border-blue-700 px-3 py-2 space-y-1">
+                        <div className="flex items-center justify-between gap-1 text-[11px]">
+                          <span className="font-black text-blue-800 dark:text-blue-300 truncate">
+                            {t.netIncome}
+                          </span>
+                          {demoExtraBoost > 0 && (
+                            <span className="text-slate-500 dark:text-slate-400 line-through tabular-nums">
+                              {formatDemoMoney(baseIncome)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                            {t.extraIncomeImpactIncomeLabel}
+                          </span>
+                          <span className="text-sm font-black text-blue-700 dark:text-blue-300 tabular-nums">
+                            {formatDemoMoney(updatedIncome)}
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex-1 rounded-xl bg-teal-50/70 dark:bg-teal-950/35 border border-teal-300 dark:border-teal-700 px-3 py-2 space-y-1">
+                        <div className="flex items-center justify-between gap-1 text-[11px]">
+                          <span className="font-black text-teal-800 dark:text-teal-300">
+                            {t.jarWeekPrefix} 2 · {t.inProgress}
+                          </span>
+                          {demoExtraBoost > 0 && (
+                            <span className="text-slate-500 dark:text-slate-400 line-through tabular-nums">
+                              {formatDemoMoney(baseJarAvailable)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                            {t.available}
+                          </span>
+                          <span className="text-sm font-black text-teal-700 dark:text-teal-300 tabular-nums">
+                            {formatDemoMoney(updatedJarAvailable)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {currentStep.id === 3 && (
               <div className="rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
@@ -1939,7 +2029,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               </div>
             )}
 
-            {currentStep.id === 3 && (
+            {currentStep.id === 4 && (
               <div className="rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <button
@@ -1960,10 +2050,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                             : 'text-slate-900 dark:text-white'
                         }`}
                       >
-                        {uiCopy.step2DemoConcept}
+                        {uiCopy.step4DemoConcept}
                       </span>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {uiCopy.step2DemoDueLabel} ·{' '}
+                        {uiCopy.step4DemoDueLabel} ·{' '}
                         <span
                           className={
                             demoExpensePaid
@@ -1979,27 +2069,27 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
 
                   <div className="text-right shrink-0">
                     <span className="font-black text-sm text-slate-900 dark:text-white tabular-nums block">
-                      {uiCopy.step2DemoAmount}
+                      {uiCopy.step4DemoAmount}
                     </span>
                     <span className="text-[10px] text-sky-700 dark:text-sky-400 font-semibold">
-                      {uiCopy.step2DemoToggleHint}
+                      {uiCopy.step4DemoToggleHint}
                     </span>
                   </div>
                 </div>
 
                 <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
                   <Bell className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
-                  <span>{uiCopy.step2AlertRangeNote}</span>
+                  <span>{uiCopy.step4AlertRangeNote}</span>
                 </div>
               </div>
             )}
 
-            {currentStep.id === 4 && (
+            {currentStep.id === 5 && (
               <div className="rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-3">
                 {/* Selector interactivo real de ubicación de Días Extras */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                    {uiCopy.step3ToggleHint}
+                    {uiCopy.step5ToggleHint}
                   </span>
                   <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800 rounded-xl">
                     <button
@@ -2062,8 +2152,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                             {isCurrent
                               ? t.inProgress
                               : isExtra
-                              ? uiCopy.step3DemoExtraDaysCount
-                              : uiCopy.step3DemoWeekDaysCount}
+                              ? uiCopy.step5DemoExtraDaysCount
+                              : uiCopy.step5DemoWeekDaysCount}
                           </span>
                         </div>
 
@@ -2124,20 +2214,20 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               </div>
             )}
 
-            {currentStep.id === 5 && (
+            {currentStep.id === 6 && (
               <div className="rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-3">
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
                   <div className="flex-1 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-2 flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <span className="text-xs font-bold text-slate-900 dark:text-white block truncate">
-                        {uiCopy.step4DemoMerchant}
+                        {uiCopy.step6DemoMerchant}
                       </span>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate">
-                        {uiCopy.step4DemoCategory}
+                        {uiCopy.step6DemoCategory}
                       </span>
                     </div>
                     <span className="text-xs font-black text-rose-600 dark:text-rose-400 tabular-nums shrink-0">
-                      {uiCopy.step4DemoAmount}
+                      {uiCopy.step6DemoAmount}
                     </span>
                   </div>
 
@@ -2152,7 +2242,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                         {t.jarWeekPrefix} 2 · {t.inProgress}
                       </span>
                       <span className="text-slate-500 dark:text-slate-400 line-through tabular-nums">
-                        {uiCopy.step4DemoBefore}
+                        {uiCopy.step6DemoBefore}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2">
@@ -2160,107 +2250,30 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                         {t.available}
                       </span>
                       <span className="text-sm font-black text-emerald-700 dark:text-emerald-400 tabular-nums">
-                        {uiCopy.step4DemoAfter}
+                        {uiCopy.step6DemoAfter}
                       </span>
                     </div>
                   </div>
                 </div>
 
                 <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                  {uiCopy.step4ExampleText}
+                  {uiCopy.step6ExampleText}
                 </p>
 
                 <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 text-[11px] text-rose-700 dark:text-rose-300 font-semibold">
                   <AlertTriangle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
-                  <span>{uiCopy.step4OverbudgetNote}</span>
+                  <span>{uiCopy.step6OverbudgetNote}</span>
                 </div>
               </div>
             )}
 
-            {currentStep.id === 6 && (() => {
-              const baseJarAvailable = 45000;
-              const boostedJarAvailable = baseJarAvailable + demoExtraBoost;
-              return (
-                <div className="rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <div className="p-1.5 rounded-lg bg-teal-100/80 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400">
-                        <TrendingUp className="w-4 h-4" />
-                      </div>
-                      <span className="text-xs font-black text-slate-900 dark:text-white">
-                        {t.extraIncomesTitle}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      {[0, 20000, 50000].map((val) => (
-                        <button
-                          key={val}
-                          type="button"
-                          onClick={() => setDemoExtraBoost(val)}
-                          className={`py-1 px-2 rounded-lg text-[10px] font-bold tabular-nums transition-colors cursor-pointer ${
-                            demoExtraBoost === val
-                              ? 'bg-teal-600 text-white'
-                              : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
-                          }`}
-                        >
-                          {val === 0 ? '$ 0' : `+${formatDemoMoney(val)}`}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-                    <div className="flex-1 rounded-xl bg-white dark:bg-slate-800 border border-teal-200 dark:border-teal-800/70 px-3 py-2 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <span className="text-xs font-bold text-slate-900 dark:text-white block truncate">
-                          {t.extraIncomesTitle}
-                        </span>
-                        <span className="text-[11px] text-teal-700 dark:text-teal-400 block truncate">
-                          {t.extraIncomeShortLabel}
-                        </span>
-                      </div>
-                      <span className="text-xs font-black text-teal-700 dark:text-teal-400 tabular-nums shrink-0">
-                        +{formatDemoMoney(demoExtraBoost)}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-center text-teal-600 dark:text-teal-400 shrink-0">
-                      <ArrowRight className="hidden sm:block w-4 h-4" />
-                      <ArrowDown className="sm:hidden w-4 h-4" />
-                    </div>
-
-                    <div className="flex-1 rounded-xl bg-teal-50/70 dark:bg-teal-950/35 border border-teal-300 dark:border-teal-700 px-3 py-2 space-y-1">
-                      <div className="flex items-center justify-between gap-1 text-[11px]">
-                        <span className="font-black text-teal-800 dark:text-teal-300">
-                          {t.jarWeekPrefix} 2 · {t.inProgress}
-                        </span>
-                        {demoExtraBoost > 0 && (
-                          <span className="text-slate-500 dark:text-slate-400 line-through tabular-nums">
-                            {formatDemoMoney(baseJarAvailable)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                          {t.available}
-                        </span>
-                        <span className="text-sm font-black text-teal-700 dark:text-teal-300 tabular-nums">
-                          {formatDemoMoney(boostedJarAvailable)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
-
             {currentStep.id === 7 && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {[
-                  { icon: Sun, secondaryIcon: Moon, item: uiCopy.step5Items[0] },
-                  { icon: Globe, secondaryIcon: Coins, item: uiCopy.step5Items[1] },
-                  { icon: Bell, secondaryIcon: null, item: uiCopy.step5Items[2] },
-                  { icon: Smartphone, secondaryIcon: RefreshCw, item: uiCopy.step5Items[3] },
+                  { icon: Sun, secondaryIcon: Moon, item: uiCopy.step7Items[0] },
+                  { icon: Globe, secondaryIcon: Coins, item: uiCopy.step7Items[1] },
+                  { icon: Bell, secondaryIcon: null, item: uiCopy.step7Items[2] },
+                  { icon: Smartphone, secondaryIcon: RefreshCw, item: uiCopy.step7Items[3] },
                 ].map((entry, idx) => {
                   const Icon = entry.icon;
                   const SecondaryIcon = entry.secondaryIcon;
@@ -2334,7 +2347,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
             {currentStep.id === 7 && (
               <div className="p-4 rounded-2xl bg-blue-50 dark:bg-slate-900 border border-blue-200 dark:border-blue-800/80 text-xs sm:text-sm text-slate-800 dark:text-slate-100 flex items-start gap-3">
                 <CheckCircle2 className="w-5 h-5 text-blue-600 dark:text-sky-400 shrink-0 mt-0.5" />
-                <span className="font-bold leading-relaxed">{uiCopy.step5ClosingMessage}</span>
+                <span className="font-bold leading-relaxed">{uiCopy.step7ClosingMessage}</span>
               </div>
             )}
           </div>

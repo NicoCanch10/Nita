@@ -65,6 +65,7 @@ import { DailyExpensesSection } from '../src/components/DailyExpensesSection';
 import { ExtraIncomesSection } from '../src/components/ExtraIncomesSection';
 import { FixedExpensesSection } from '../src/components/FixedExpensesSection';
 import { MetricCards } from '../src/components/MetricCards';
+import { OnboardingModal } from '../src/components/OnboardingModal';
 import { CategoryInfo, ExtraIncome } from '../src/types/budget';
 
 const noop = () => {};
@@ -767,7 +768,7 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
     assert.ok(appContent.includes("impactTarget === 'income'"));
   });
 
-  test('10. Ingreso Neto Mensual es de sólo lectura en MetricCards y se carga únicamente desde Control de Ingresos Extras', () => {
+  test('10. Ingreso Neto Mensual es de sólo lectura en MetricCards y se carga únicamente desde Ingresos', () => {
     const metricHtml = renderToStaticMarkup(
       React.createElement(MetricCards, {
         income: 450000,
@@ -780,12 +781,112 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
       })
     );
     assert.ok(metricHtml.includes('data-testid="net-income-readonly-display"'));
-    assert.ok(metricHtml.includes('Se carga desde Control de Ingresos Extras'));
+    assert.equal(metricHtml.includes('Se carga desde Ingresos'), false);
+    assert.equal(metricHtml.includes('Se carga desde Control de Ingresos Extras'), false);
+    assert.equal(metricHtml.includes('<p '), false);
     assert.equal(metricHtml.includes('Haz clic en el número para modificar el ingreso neto mensual'), false);
 
     const appContent = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
     assert.equal(appContent.includes('onIncomeChange='), false);
     assert.equal(appContent.includes('handleIncomeChange'), false);
+  });
+
+  test('11. Títulos renombrados en Ingresos, Gastos Fijos y Obligaciones y Gastos Diarios y Variables', () => {
+    const extraHtml = renderToStaticMarkup(
+      React.createElement(ExtraIncomesSection, {
+        extraIncomes: [],
+        categories: DEFAULT_EXTRA_INCOME_CATEGORIES,
+        currency: 'ARS',
+        month: 9,
+        year: 2026,
+        daysInMonth: 31,
+        extraDaysPosition: 'end',
+        language: 'es',
+        onAddExtraIncome: noop,
+        onDeleteExtraIncome: noop,
+        onUpdateExtraIncome: noop,
+        onAddCategory: noop,
+        onUpdateCategoryColor: noop,
+        onDeleteCategory: noop,
+      })
+    );
+    assert.ok(extraHtml.includes('>Ingresos</h2>'));
+    assert.equal(extraHtml.includes('Control de Ingresos Extras'), false);
+
+    const fixedHtml = renderToStaticMarkup(
+      React.createElement(FixedExpensesSection, {
+        expenses: [],
+        categories: DEFAULT_CATEGORIES,
+        currency: 'ARS',
+        totalIncome: 500000,
+        onAddExpense: noop,
+        onDeleteExpense: noop,
+        onTogglePaid: noop,
+        onUpdateExpense: noop,
+        onAddCategory: noop,
+        onUpdateCategoryColor: noop,
+        onDeleteCategory: noop,
+        language: 'es',
+        month: 9,
+        year: 2026,
+        daysInMonth: 31,
+      })
+    );
+    assert.ok(fixedHtml.includes('Gastos Fijos'));
+    assert.ok(fixedHtml.includes('y Obligaciones'));
+    assert.equal(fixedHtml.includes('Control de Gastos Fijos'), false);
+    assert.equal(fixedHtml.includes('Obligaciones Mensuales'), false);
+
+    const dailyHtml = renderToStaticMarkup(
+      React.createElement(DailyExpensesSection, {
+        expenses: [],
+        categories: DEFAULT_CATEGORIES,
+        currency: 'ARS',
+        month: 9,
+        year: 2026,
+        dailyBudget: 10000,
+        daysInMonth: 31,
+        language: 'es',
+        onAddExpense: noop,
+        onDeleteExpense: noop,
+        onAddCategory: noop,
+        onUpdateCategoryColor: noop,
+        onDeleteCategory: noop,
+      })
+    );
+    assert.ok(dailyHtml.includes('>Gastos Diarios y Variables</h2>'));
+    assert.equal(dailyHtml.includes('Control de Gastos Diarios y Variables'), false);
+  });
+
+  test('12. OnboardingModal refleja secciones renombradas, Ingreso Neto de solo lectura desde Ingresos, Impacta en, Sueldo y punto decimal en 7 idiomas', () => {
+    const onboardingSrc = fs.readFileSync(path.resolve('src/components/OnboardingModal.tsx'), 'utf8');
+
+    // No deben quedar textos obsoletos sobre edición inline con lápiz ni nombres anteriores de secciones
+    assert.equal(onboardingSrc.includes('junto al lápiz'), false);
+    assert.equal(onboardingSrc.includes('next to the pencil'), false);
+    assert.equal(onboardingSrc.includes('Ingresos Extras'), false);
+    assert.equal(onboardingSrc.includes('Control de Gastos Fijos'), false);
+    assert.equal(onboardingSrc.includes('Control de Gastos Diarios y Variables'), false);
+    assert.equal(onboardingSrc.includes('sin modificar tu ingreso neto inicial'), false);
+
+    // Debe incluir los nuevos títulos de sección y reglas actuales en los 7 idiomas
+    assert.ok(onboardingSrc.includes('Gastos Fijos y Obligaciones'));
+    assert.ok(onboardingSrc.includes('Gastos Diarios y Variables'));
+    assert.ok(onboardingSrc.includes('Impacta en'));
+    assert.ok(onboardingSrc.includes('Ingreso Mensual'));
+    assert.ok(onboardingSrc.includes('Sueldo'));
+
+    for (const lang of ['es', 'en', 'ca', 'pt', 'fr', 'it', 'de']) {
+      const html = renderToStaticMarkup(
+        React.createElement(OnboardingModal, {
+          isOpen: true,
+          onClose: noop,
+          language: lang,
+        })
+      );
+      assert.ok(html.includes('nita-guide-modal-title'), `Debe renderizar modal para idioma ${lang}`);
+      assert.equal(html.includes('<input'), false, `Paso 1 en ${lang} no debe mostrar input de edición inline`);
+    }
   });
 });
 

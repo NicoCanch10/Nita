@@ -400,6 +400,58 @@ export function formatAmountForInput(amount: number, allowZero = false, maxDecim
   return `${groupThousandsDots(intPart)},${decPart}`;
 }
 
+function normalizeAmountInputDots(sanitized: string, previousFormatted = ''): string {
+  if (!sanitized || sanitized.includes(',') || !sanitized.includes('.')) {
+    return sanitized;
+  }
+
+  const prev = previousFormatted.replace(/[^0-9.,]/g, '');
+
+  if (prev === '') {
+    const dotParts = sanitized.split('.');
+    if (dotParts.length === 2 && dotParts[1].length <= 2) {
+      return `${dotParts[0]},${dotParts[1]}`;
+    }
+    return sanitized;
+  }
+
+  let pLen = 0;
+  while (pLen < prev.length && pLen < sanitized.length && prev[pLen] === sanitized[pLen]) {
+    pLen++;
+  }
+  let sLen = 0;
+  while (
+    sLen < prev.length - pLen &&
+    sLen < sanitized.length - pLen &&
+    prev[prev.length - 1 - sLen] === sanitized[sanitized.length - 1 - sLen]
+  ) {
+    sLen++;
+  }
+
+  const inserted = sanitized.slice(pLen, sanitized.length - sLen);
+  if (!inserted.includes('.')) {
+    return sanitized;
+  }
+
+  // User typed '.' (single character inserted or replacing selection): always treat as decimal ','
+  if (inserted === '.') {
+    return `${sanitized.slice(0, pLen)},${sanitized.slice(sanitized.length - sLen)}`;
+  }
+
+  // Multi-character insert/paste containing '.' (e.g. IME '.5' or pasted '10325.24')
+  const firstDotInInserted = inserted.indexOf('.');
+  const lastDotInInserted = inserted.lastIndexOf('.');
+  if (firstDotInInserted === lastDotInInserted) {
+    const absDotIndex = pLen + firstDotInInserted;
+    const afterDot = sanitized.slice(absDotIndex + 1);
+    if (/^\d{0,2}$/.test(afterDot)) {
+      return `${sanitized.slice(0, absDotIndex)},${afterDot}`;
+    }
+  }
+
+  return sanitized;
+}
+
 export function formatAmountInputValue(
   rawValue: string,
   previousFormatted = '',
@@ -413,15 +465,7 @@ export function formatAmountInputValue(
   const sanitized = rawValue.replace(/[^0-9.,]/g, '');
   if (!sanitized) return '';
 
-  // Detect pasted US-decimal format like "10325.24" or "50.5" (single dot, 1-2 decimal digits, no comma)
-  const isLikelyPaste = Math.abs(rawValue.length - previousFormatted.length) > 1 || previousFormatted === '';
-  let normalized = sanitized;
-  if (isLikelyPaste && !sanitized.includes(',') && sanitized.includes('.')) {
-    const dotParts = sanitized.split('.');
-    if (dotParts.length === 2 && dotParts[1].length > 0 && dotParts[1].length <= 2) {
-      normalized = `${dotParts[0]},${dotParts[1]}`;
-    }
-  }
+  const normalized = normalizeAmountInputDots(sanitized, previousFormatted);
 
   const commaIndex = normalized.indexOf(',');
   if (commaIndex !== -1) {
@@ -442,16 +486,58 @@ export function formatAmountInputValue(
 export function computeFormattedCaretIndex(
   rawValue: string,
   rawCaret: number | null,
-  formattedValue: string
+  formattedValue: string,
+  previousFormatted = ''
 ): number | null {
   if (rawCaret === null) return null;
-  const beforeCaret = rawValue.slice(0, rawCaret);
-  const significantCount = (beforeCaret.match(/[0-9,]/g) || []).length;
+
+  const rawBeforeCaret = rawValue.slice(0, rawCaret);
+  const sanitizedFull = rawValue.replace(/[^0-9.,]/g, '');
+  const normalizedFull = normalizeAmountInputDots(sanitizedFull, previousFormatted);
+
+  const sanitizedCaret = rawBeforeCaret.replace(/[^0-9.,]/g, '').length;
+  let normalizedBeforeCaret = normalizedFull.slice(0, sanitizedCaret);
+
+  if (
+    formattedValue.includes(',') &&
+    !rawBeforeCaret.includes(',') &&
+    !normalizedBeforeCaret.includes(',') &&
+    rawCaret > 0 &&
+    rawValue[rawCaret - 1] === '.' &&
+    normalizedFull.slice(sanitizedCaret).startsWith(',')
+  ) {
+    normalizedBeforeCaret = `${normalizedBeforeCaret},`;
+  }
+
+  const formattedCommaIndex = formattedValue.indexOf(',');
+  if (formattedCommaIndex !== -1) {
+    const normCommaIndex = normalizedBeforeCaret.indexOf(',');
+    if (normCommaIndex !== -1) {
+      const decDigitsBefore = (normalizedBeforeCaret.slice(normCommaIndex + 1).match(/[0-9]/g) || []).length;
+      return Math.min(formattedValue.length, formattedCommaIndex + 1 + decDigitsBefore);
+    }
+
+    const intDigitsBefore = (normalizedBeforeCaret.match(/[0-9]/g) || []).length;
+    if (intDigitsBefore === 0) return 0;
+
+    let seen = 0;
+    for (let i = 0; i < formattedCommaIndex; i++) {
+      if (/[0-9]/.test(formattedValue[i])) {
+        seen++;
+        if (seen === intDigitsBefore) {
+          return i + 1;
+        }
+      }
+    }
+    return formattedCommaIndex;
+  }
+
+  const significantCount = (normalizedBeforeCaret.match(/[0-9]/g) || []).length;
   if (significantCount === 0) return 0;
 
   let seen = 0;
   for (let i = 0; i < formattedValue.length; i++) {
-    if (/[0-9,]/.test(formattedValue[i])) {
+    if (/[0-9]/.test(formattedValue[i])) {
       seen++;
       if (seen === significantCount) {
         return i + 1;

@@ -39,7 +39,8 @@ import {
   Eye,
   EyeOff,
   AlertCircle,
-  Loader2
+  Loader2,
+  RotateCcw
 } from 'lucide-react';
 import { validatePasswordFormat } from '../services/authAccountService';
 
@@ -49,6 +50,9 @@ interface SettingsMenuProps {
   theme: ThemeMode;
   onToggleTheme: (mode: ThemeMode) => void;
   onOpenOnboarding: () => void;
+  onResetMonth?: () => void;
+  activeMonthName?: string;
+  activeYear?: number;
   alertSettings?: DueDateAlertSettings;
   onAlertSettingsChange?: (settings: DueDateAlertSettings) => void;
   language?: string;
@@ -71,6 +75,9 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   theme,
   onToggleTheme,
   onOpenOnboarding,
+  onResetMonth,
+  activeMonthName,
+  activeYear,
   alertSettings: propAlertSettings,
   onAlertSettingsChange,
   language: propLanguage,
@@ -838,6 +845,34 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                 </button>
               </div>
             ) : null}
+
+            {/* Reestablecer Mes a 0 */}
+            {onResetMonth && (
+              <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <label className="font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 uppercase tracking-wider text-2xs">
+                  <RotateCcw className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" />
+                  <span>{t.resetMonthSectionTitle}</span>
+                </label>
+                <button
+                  type="button"
+                  data-testid="settings-reset-month-btn"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onResetMonth();
+                  }}
+                  className="w-full flex items-center justify-center gap-2 p-2.5 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 rounded-xl font-extrabold text-xs transition-colors cursor-pointer border border-rose-200 dark:border-rose-900/60 shadow-2xs"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
+                  <span>
+                    {t.resetMonthBtn
+                      .replace('{month}', activeMonthName || '')
+                      .replace('{year}', activeYear !== undefined ? String(activeYear) : '')
+                      .replace(/\s+/g, ' ')
+                      .trim()}
+                  </span>
+                </button>
+              </div>
+            )}
 
             {/* 8. Instructivo y Guía Paso a Paso */}
             <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">

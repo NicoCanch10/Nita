@@ -25,7 +25,6 @@ describe('Versión responsiva dedicada para Notebook (1024px - 1399px) junto a M
       React.createElement(MetricCards, {
         income: 1500000,
         savingsRate: 20,
-        onIncomeChange: noop,
         onSavingsRateChange: noop,
         currency: 'ARS',
         language: 'es',

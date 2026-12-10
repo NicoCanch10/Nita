@@ -24,6 +24,9 @@ import { MetricCards } from '../src/components/MetricCards';
 import { FixedExpensesSection } from '../src/components/FixedExpensesSection';
 import { DailyExpensesSection } from '../src/components/DailyExpensesSection';
 import { ExtraIncomesSection } from '../src/components/ExtraIncomesSection';
+import { SettingsMenu } from '../src/components/SettingsMenu';
+import { AuthProvider } from '../src/context/AuthContext';
+import { buildResetMonthData } from '../src/utils/storage';
 import { TRANSLATION_MAP } from '../src/utils/translations';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -155,7 +158,6 @@ describe('NITA — Auditoría Severidad Menor: Soluciones y Verificación', () =
       React.createElement(MetricCards, {
         income: 30000,
         savingsRate: tinyRate,
-        onIncomeChange: noop,
         onSavingsRateChange: noop,
         currency: 'ARS',
         language: 'es',
@@ -325,6 +327,80 @@ describe('NITA — Auditoría Severidad Menor: Soluciones y Verificación', () =
       assert.deepEqual(Object.keys(dict).sort(), esKeys, `Paridad de claves rota para idioma ${lang}`);
       assert.ok(dict.extraIncomesTitle.length > 0);
       assert.ok(dict.tabExtraIncomes.length > 0);
+      assert.ok(dict.resetMonthSectionTitle.length > 0);
+      assert.ok(dict.resetMonthBtn.includes('{month}') && dict.resetMonthBtn.includes('{year}'));
+      assert.ok(dict.resetMonthConfirmDesc.includes('{month}') && dict.resetMonthConfirmDesc.includes('{year}'));
     }
+  });
+
+  test('11. Reestablecer mes a 0 limpia valores del mes preservando categorías y aparece en SettingsMenu', () => {
+    const customCategories = [
+      ...DEFAULT_CATEGORIES,
+      { id: 'cat_custom_pets', label: 'Mascotas', color: '#8b5cf6', isCustom: true },
+    ];
+    const populatedMonth = {
+      income: 250000,
+      savingsRate: 15,
+      extraDaysPosition: 'start' as const,
+      categories: customCategories,
+      fixedExpenses: [{ id: 'f1', name: 'Alquiler', amount: 100000, category: 'housing', isPaid: true }],
+      variableExpenses: [{ id: 'v1', description: 'Almuerzo', amount: 8500, category: 'food', date: '2026-10-05' }],
+      extraIncomes: [{ id: 'ei1', description: 'Bono', amount: 45000, category: 'other', date: '2026-10-08' }],
+      jarAdjustments: { 1: 1200, 2: -300 },
+      lastJarAdjustmentLog: {
+        date: '2026-10-31',
+        exceededJarTitle: 'Semana 4',
+        diff: 1200,
+        transferredToNextMonth: true,
+        nextMonthKey: '2026-11',
+      },
+      createdAt: '2026-10-01T00:00:00.000Z',
+    };
+
+    const resetMonth = buildResetMonthData(populatedMonth);
+    assert.equal(resetMonth.income, 0);
+    assert.equal(resetMonth.savingsRate, 0);
+    assert.deepEqual(resetMonth.fixedExpenses, []);
+    assert.deepEqual(resetMonth.variableExpenses, []);
+    assert.deepEqual(resetMonth.extraIncomes, []);
+    assert.deepEqual(resetMonth.jarAdjustments, {});
+    assert.equal(resetMonth.lastJarAdjustmentLog, undefined);
+    assert.equal(resetMonth.extraDaysPosition, 'start');
+    assert.equal(resetMonth.createdAt, '2026-10-01T00:00:00.000Z');
+    assert.ok(resetMonth.categories.some(c => c.id === 'cat_custom_pets'));
+
+    // Render de SettingsMenu en español e inglés con botón visible cuando se provee onResetMonth
+    for (const [lang, expectedLabel] of [
+      ['es', 'Reestablecer Octubre 2026 a 0'],
+      ['en', 'Reset October 2026 to 0'],
+    ] as const) {
+      const monthName = lang === 'es' ? 'Octubre' : 'October';
+      const menuHtml = renderToStaticMarkup(
+        React.createElement(
+          AuthProvider,
+          null,
+          React.createElement(SettingsMenu, {
+            currency: 'ARS',
+            onCurrencyChange: noop,
+            theme: 'light',
+            onToggleTheme: noop,
+            onOpenOnboarding: noop,
+            onResetMonth: noop,
+            activeMonthName: monthName,
+            activeYear: 2026,
+            language: lang,
+            initialOpen: true,
+          })
+        )
+      );
+      assert.ok(menuHtml.includes('data-testid="settings-reset-month-btn"'));
+      assert.ok(menuHtml.includes(expectedLabel), `Debe renderizar "${expectedLabel}" en SettingsMenu (${lang})`);
+    }
+
+    // Verifica que App.tsx registra tombstones y revierte transferencias entre meses al reestablecer
+    const appSource = readFileSync(join(process.cwd(), 'src/App.tsx'), 'utf8');
+    assert.ok(appSource.includes("confirmDialog.type === 'resetMonth'"));
+    assert.ok(appSource.includes('buildResetMonthData'));
+    assert.ok(appSource.includes('revertCrossMonthOverbudgetTransfer'));
   });
 });

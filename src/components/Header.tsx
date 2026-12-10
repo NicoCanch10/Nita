@@ -25,6 +25,7 @@ interface HeaderProps {
   theme: ThemeMode;
   onToggleTheme: (theme: ThemeMode) => void;
   onOpenOnboarding: () => void;
+  onResetMonth?: () => void;
   updateAvailable?: boolean;
   onApplyUpdate?: () => void;
   onCheckForUpdate?: () => void;
@@ -59,6 +60,7 @@ export const Header: React.FC<HeaderProps> = ({
   theme,
   onToggleTheme,
   onOpenOnboarding,
+  onResetMonth,
   updateAvailable,
   onApplyUpdate,
   onCheckForUpdate,
@@ -237,6 +239,9 @@ export const Header: React.FC<HeaderProps> = ({
               theme={theme}
               onToggleTheme={onToggleTheme}
               onOpenOnboarding={onOpenOnboarding}
+              onResetMonth={onResetMonth}
+              activeMonthName={monthNames[month]}
+              activeYear={year}
               alertSettings={alertSettings}
               onAlertSettingsChange={onAlertSettingsChange}
               language={language}

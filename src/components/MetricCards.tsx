@@ -21,7 +21,6 @@ import {
 interface MetricCardsProps {
   income: number;
   savingsRate: number;
-  onIncomeChange?: (amount: number) => void;
   onSavingsRateChange: (rate: number) => void;
   currency: CurrencyCode;
   language?: string;
@@ -112,7 +111,7 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
     const parsed = trimmed === '' ? 0 : parseAmountInput(trimmed);
 
     let finalFormatted = nextFormatted;
-    let nextCaret = computeFormattedCaretIndex(raw, caret, nextFormatted);
+    let nextCaret = computeFormattedCaretIndex(raw, caret, nextFormatted, tempSavingsAmount);
 
     if (trimmed !== '' && !isNaN(parsed) && parsed > maxSavingsAmount) {
       finalFormatted = formatAmountForInput(cappedSavingsInputAmount, true, currencyDecimals);
@@ -204,9 +203,6 @@ export const MetricCards: React.FC<MetricCardsProps> = ({
               <h3 className="text-[clamp(1.125rem,5.5vw,1.65rem)] leading-tight sm:text-4xl lg:text-[1.85rem] xl:text-4xl pc:text-5xl font-black tracking-tight tabular-nums min-w-0 break-words sm:break-normal">
                 {formatCurrency(income, currency)}
               </h3>
-              <p className="mt-2 text-[11px] sm:text-xs font-semibold text-blue-100/85 leading-snug">
-                {t.netIncomeManagedInExtraHint}
-              </p>
             </div>
 
           </div>

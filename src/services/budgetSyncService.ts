@@ -1882,53 +1882,6 @@ export function subscribeToUserMonths(
 }
 
 /**
- * Sets up real-time listener for a single month document (/users/{userId}/months/{monthKey}).
- * Guarantees zero memory leaks with the returned Unsubscribe cleanup function.
- */
-export function subscribeToUserMonth(
-  userId: string,
-  monthKey: string,
-  onMonthUpdate: (monthData: MonthData | null, hasPendingWrites: boolean, fromCache?: boolean) => void,
-  onError?: (error: unknown) => void
-): Unsubscribe {
-  const docPath = `users/${userId}/months/${monthKey}`;
-  const docRef = doc(db, 'users', userId, 'months', monthKey);
-
-  return onSnapshot(
-    docRef,
-    { includeMetadataChanges: true },
-    (docSnap) => {
-      const hasPendingWrites = docSnap.metadata.hasPendingWrites;
-      const fromCache = docSnap.metadata.fromCache;
-      if (!docSnap.exists()) {
-        onMonthUpdate(null, hasPendingWrites, fromCache);
-        return;
-      }
-      const d = docSnap.data() as UserMonthDoc;
-      const remoteCreatedAt = sanitizeMonthCreatedAt(d.createdAt);
-      onMonthUpdate({
-        income: toSafeNonNegativeNumber(d.income),
-        savingsRate: Math.min(100, toSafeNonNegativeNumber(d.savingsRate)),
-        extraDaysPosition: d.extraDaysPosition === 'start' ? 'start' : 'end',
-        categories: parseCategories(d.categories),
-        fixedExpenses: parseFixedExpenses(d.fixedExpenses),
-        variableExpenses: parseVariableExpenses(d.variableExpenses),
-        extraIncomes: parseExtraIncomes(d.extraIncomes),
-        jarAdjustments: sanitizeJarAdjustments(d.jarAdjustments),
-        lastJarAdjustmentLog: d.lastJarAdjustmentLog ? (cleanJarAdjustmentLog(d.lastJarAdjustmentLog) ?? undefined) : undefined,
-        ...(remoteCreatedAt ? { createdAt: remoteCreatedAt } : {}),
-      }, hasPendingWrites, fromCache);
-    },
-    (error) => {
-      logFirestoreListenerError(error, OperationType.GET, docPath);
-      if (onError) {
-        onError(error);
-      }
-    }
-  );
-}
-
-/**
  * Sets up real-time listener for global categories.
  * Correctly transmits empty category lists ([]) as valid updates.
  */

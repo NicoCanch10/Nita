@@ -50,6 +50,7 @@ import {
   getPendingSyncQueue,
   mergeMonthData,
   buildCopiedMonthFromPrevious,
+  buildResetMonthData,
   recoverLocalDataSources,
   hasRealUserContent,
   resolveStorageKeys,
@@ -118,7 +119,8 @@ import {
   Loader2,
   AlertTriangle,
   Cloud,
-  Smartphone
+  Smartphone,
+  RotateCcw
 } from 'lucide-react';
 
 function MainApp() {
@@ -176,7 +178,7 @@ function MainApp() {
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
   const [showUpdateNotice, setShowUpdateNotice] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<{
-    type: 'copy' | 'info';
+    type: 'copy' | 'resetMonth' | 'info';
     title: string;
     message: string;
     confirmLabel?: string;
@@ -2485,6 +2487,17 @@ function MainApp() {
     });
   };
 
+  const handleRequestResetCurrentMonth = () => {
+    setConfirmDialog({
+      type: 'resetMonth',
+      title: t.resetMonthModalTitle,
+      message: t.resetMonthConfirmDesc
+        .replace('{month}', monthNames[month] || '')
+        .replace('{year}', String(year)),
+      confirmLabel: t.resetMonthConfirmBtn,
+    });
+  };
+
   const handleConfirmDialogAction = () => {
     if (!confirmDialog) return;
 
@@ -2510,6 +2523,60 @@ function MainApp() {
           targetDaysInMonth,
         })
       );
+      setConfirmDialog(null);
+      return;
+    }
+
+    if (confirmDialog.type === 'resetMonth') {
+      const currentSnapshot = latestMonthsDataRef.current[currentKey] || activeMonthData;
+      const now = Date.now();
+
+      for (const f of currentSnapshot.fixedExpenses || []) {
+        const key = `${currentKey}::${f.id}`;
+        deletedFixedIdsRef.current.set(key, now);
+        pendingFixedIdsRef.current.delete(key);
+        modifiedFixedIdsRef.current.delete(key);
+      }
+      for (const v of currentSnapshot.variableExpenses || []) {
+        const key = `${currentKey}::${v.id}`;
+        deletedExpenseIdsRef.current.set(key, now);
+        pendingExpenseIdsRef.current.delete(key);
+      }
+      for (const ei of currentSnapshot.extraIncomes || []) {
+        const key = `${currentKey}::${ei.id}`;
+        deletedExtraIncomeIdsRef.current.set(key, now);
+        pendingExtraIncomeIdsRef.current.delete(key);
+      }
+
+      const log = currentSnapshot.lastJarAdjustmentLog;
+      if (log?.transferredToNextMonth && log.nextMonthKey) {
+        const nextKey = log.nextMonthKey;
+        const [nYStr, nMStr] = nextKey.split('-');
+        const nY = parseInt(nYStr, 10);
+        const nM = parseInt(nMStr, 10) - 1;
+
+        mutateMonthData(
+          currentKey,
+          current => buildResetMonthData(current),
+          {
+            alsoUpdateKey: nextKey,
+            alsoYear: nY,
+            alsoMonth: nM,
+            alsoUpdater: nextData => ({
+              ...nextData,
+              jarAdjustments: revertCrossMonthOverbudgetTransfer(
+                nY,
+                nM,
+                Number(log.diff) || 0,
+                nextData.jarAdjustments
+              ),
+            }),
+          }
+        );
+      } else {
+        updateActiveMonth(current => buildResetMonthData(current));
+      }
+
       setConfirmDialog(null);
       return;
     }
@@ -2552,6 +2619,7 @@ function MainApp() {
           theme={theme}
           onToggleTheme={toggleTheme}
           onOpenOnboarding={() => setIsOnboardingOpen(true)}
+          onResetMonth={handleRequestResetCurrentMonth}
           updateAvailable={updateAvailable}
           onApplyUpdate={applyUpdate}
           onCheckForUpdate={checkForUpdate}
@@ -3012,8 +3080,18 @@ function MainApp() {
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl shrink-0 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
-                  <Info className="w-5 h-5" />
+                <div
+                  className={`p-2 rounded-xl shrink-0 ${
+                    confirmDialog.type === 'resetMonth'
+                      ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
+                      : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400'
+                  }`}
+                >
+                  {confirmDialog.type === 'resetMonth' ? (
+                    <RotateCcw className="w-5 h-5" />
+                  ) : (
+                    <Info className="w-5 h-5" />
+                  )}
                 </div>
                 <h3
                   id="nita-confirm-dialog-title"
@@ -3048,8 +3126,13 @@ function MainApp() {
               )}
               <button
                 type="button"
+                data-testid={confirmDialog.type === 'resetMonth' ? 'confirm-reset-month-btn' : undefined}
                 onClick={handleConfirmDialogAction}
-                className="px-4 py-2 rounded-xl text-xs font-black text-white transition-colors cursor-pointer shadow-xs bg-indigo-600 hover:bg-indigo-700"
+                className={`px-4 py-2 rounded-xl text-xs font-black text-white transition-colors cursor-pointer shadow-xs ${
+                  confirmDialog.type === 'resetMonth'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-indigo-600 hover:bg-indigo-700'
+                }`}
               >
                 {confirmDialog.type === 'info' ? t.understood : (confirmDialog.confirmLabel || t.understood)}
               </button>

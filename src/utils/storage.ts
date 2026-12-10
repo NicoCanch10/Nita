@@ -1755,6 +1755,27 @@ export function buildCopiedMonthFromPrevious(params: {
   };
 }
 
+export function buildResetMonthData(currentMonth?: MonthData | null): MonthData {
+  const baseCategories = normalizeDefaultCategories(
+    Array.isArray(currentMonth?.categories) && currentMonth.categories.length > 0
+      ? currentMonth.categories
+      : DEFAULT_CATEGORIES
+  );
+
+  return {
+    income: 0,
+    savingsRate: 0,
+    extraDaysPosition: currentMonth?.extraDaysPosition === 'start' ? 'start' : 'end',
+    categories: baseCategories.map(c => ({ ...c })),
+    fixedExpenses: [],
+    variableExpenses: [],
+    extraIncomes: [],
+    jarAdjustments: {},
+    lastJarAdjustmentLog: undefined,
+    ...(currentMonth?.createdAt !== undefined ? { createdAt: currentMonth.createdAt } : {}),
+  };
+}
+
 /**
  * Scans strictly user-isolated persistent local storage keys (user cache, user sync queue, user conflicts)
  * to recover any expenses or income entered by this specific authenticated user on this device.

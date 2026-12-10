@@ -176,7 +176,7 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
     const raw = inputEl.value;
     const caret = inputEl.selectionStart;
     const nextFormatted = formatAmountInputValue(raw, previousValue, currencyDecimals);
-    const nextCaret = computeFormattedCaretIndex(raw, caret, nextFormatted);
+    const nextCaret = computeFormattedCaretIndex(raw, caret, nextFormatted, previousValue);
     setter(nextFormatted);
     if (nextCaret !== null && typeof requestAnimationFrame !== 'undefined') {
       requestAnimationFrame(() => {

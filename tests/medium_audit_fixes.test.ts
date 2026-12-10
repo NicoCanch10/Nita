@@ -107,7 +107,7 @@ describe('NITA — Auditoría Severidad Media: Regresiones y Soluciones', () => 
     approxEqual(jarsRestored.jars.find(j => j.number === 1)!.amount, 20000);
   });
 
-  test('2. Código huérfano de Exportar CSV y Restablecer mes fue eliminado completamente de App, Header, SettingsMenu y storage', () => {
+  test('2. Código huérfano de Exportar CSV sigue eliminado y Restablecer mes a 0 está conectado de punta a punta', () => {
     const appSource = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
     const headerSource = fs.readFileSync(path.resolve('src/components/Header.tsx'), 'utf8');
     const settingsSource = fs.readFileSync(path.resolve('src/components/SettingsMenu.tsx'), 'utf8');
@@ -119,10 +119,14 @@ describe('NITA — Auditoría Severidad Media: Regresiones y Soluciones', () => 
     assert.equal(appSource.includes(`type: 'reset'`), false, 'App.tsx no debe contener confirmDialog de tipo reset');
 
     assert.equal(headerSource.includes('onExport'), false, 'Header.tsx no debe contener onExport');
-    assert.equal(headerSource.includes('onReset'), false, 'Header.tsx no debe contener onReset');
+    assert.equal(/\bonReset\b/.test(headerSource), false, 'Header.tsx no debe contener el prop huérfano onReset');
 
     assert.equal(settingsSource.includes('onExport'), false, 'SettingsMenu.tsx no debe contener onExport');
-    assert.equal(settingsSource.includes('onReset'), false, 'SettingsMenu.tsx no debe contener onReset');
+    assert.equal(/\bonReset\b/.test(settingsSource), false, 'SettingsMenu.tsx no debe contener el prop huérfano onReset');
+
+    assert.equal(appSource.includes('handleRequestResetCurrentMonth'), true, 'App.tsx debe conectar handleRequestResetCurrentMonth');
+    assert.equal(headerSource.includes('onResetMonth'), true, 'Header.tsx debe transmitir onResetMonth');
+    assert.equal(settingsSource.includes('onResetMonth'), true, 'SettingsMenu.tsx debe renderizar onResetMonth');
 
     assert.equal(storageSource.includes('exportToCSV'), false, 'storage.ts no debe contener exportToCSV');
     assert.equal(storageSource.includes('buildCSVContent'), false, 'storage.ts no debe contener buildCSVContent');
