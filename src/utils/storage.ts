@@ -1720,8 +1720,19 @@ export function buildCopiedMonthFromPrevious(params: {
   previousMonth: MonthData;
   globalCategories: CategoryInfo[];
   targetDaysInMonth: number;
+  extraIncomeCategories?: CategoryInfo[];
+  targetYear?: number;
+  targetMonth?: number;
 }): MonthData {
-  const { currentMonth, previousMonth, globalCategories, targetDaysInMonth } = params;
+  const {
+    currentMonth,
+    previousMonth,
+    globalCategories,
+    targetDaysInMonth,
+    extraIncomeCategories,
+    targetYear,
+    targetMonth,
+  } = params;
   const authoritativeSource =
     Array.isArray(globalCategories) && globalCategories.length > 0
       ? globalCategories
@@ -1736,15 +1747,68 @@ export function buildCopiedMonthFromPrevious(params: {
     ? 'other'
     : (targetCategories[0]?.id || 'other');
 
+  const validExtraCategoryPool = normalizeDefaultExtraIncomeCategories(
+    Array.isArray(extraIncomeCategories) && extraIncomeCategories.length > 0
+      ? extraIncomeCategories
+      : DEFAULT_EXTRA_INCOME_CATEGORIES
+  );
+  const validExtraCategoryIds = new Set(validExtraCategoryPool.map(c => c.id));
+  const fallbackExtraCategory = validExtraCategoryIds.has('extra_interest')
+    ? 'extra_interest'
+    : (validExtraCategoryPool[0]?.id || 'extra_interest');
+
+  const nowTs = Date.now();
+
+  const copiedExtraIncomes: ExtraIncome[] = (previousMonth.extraIncomes || []).map((ei, idx) => {
+    const safeAmount =
+      Number.isFinite(Number(ei.amount)) && Number(ei.amount) >= 0 ? Number(ei.amount) : 0;
+    const impactTarget = ei.impactTarget === 'income' ? 'income' : 'jar';
+
+    let day = 1;
+    let fallbackYear = new Date().getFullYear();
+    let fallbackMonth = new Date().getMonth();
+    if (typeof ei.date === 'string') {
+      const parts = ei.date.split('-').map(Number);
+      if (parts.length === 3) {
+        if (Number.isFinite(parts[0]) && parts[0] >= 1900) fallbackYear = parts[0];
+        if (Number.isFinite(parts[1]) && parts[1] >= 1 && parts[1] <= 12) fallbackMonth = parts[1] - 1;
+        if (Number.isFinite(parts[2]) && parts[2] >= 1) day = parts[2];
+      }
+    }
+    const resolvedYear =
+      typeof targetYear === 'number' && Number.isFinite(targetYear) ? targetYear : fallbackYear;
+    const resolvedMonth =
+      typeof targetMonth === 'number' && Number.isFinite(targetMonth) ? targetMonth : fallbackMonth;
+    const clampedDay = Math.min(Math.max(1, day), targetDaysInMonth);
+    const copiedDate = `${resolvedYear}-${String(resolvedMonth + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+
+    return {
+      ...ei,
+      id: `ei_${nowTs}_${idx}_${Math.random().toString(36).substr(2, 4)}`,
+      amount: safeAmount,
+      impactTarget,
+      category:
+        ei.category && validExtraCategoryIds.has(ei.category)
+          ? ei.category
+          : fallbackExtraCategory,
+      date: copiedDate,
+    };
+  });
+
+  const copiedIncomeTotal = copiedExtraIncomes.reduce(
+    (sum, ei) => sum + (ei.impactTarget === 'income' ? ei.amount : 0),
+    0
+  );
+
   return {
     ...currentMonth,
-    income: previousMonth.income,
+    income: copiedIncomeTotal,
     savingsRate: previousMonth.savingsRate ?? 0,
     extraDaysPosition: previousMonth.extraDaysPosition,
     categories: targetCategories,
     fixedExpenses: (previousMonth.fixedExpenses || []).map((f, idx) => ({
       ...f,
-      id: `f_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 4)}`,
+      id: `f_${nowTs}_${idx}_${Math.random().toString(36).substr(2, 4)}`,
       category: f.category && validCategoryIds.has(f.category) ? f.category : fallbackCategory,
       dueDate:
         typeof f.dueDate === 'number'
@@ -1752,6 +1816,7 @@ export function buildCopiedMonthFromPrevious(params: {
           : f.dueDate,
       isPaid: false,
     })),
+    extraIncomes: copiedExtraIncomes,
   };
 }
 

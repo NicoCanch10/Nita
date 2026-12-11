@@ -43,6 +43,7 @@ import { ExtraIncomesSection } from '../src/components/ExtraIncomesSection';
 import { DailyExpensesSection } from '../src/components/DailyExpensesSection';
 import { FixedExpensesSection } from '../src/components/FixedExpensesSection';
 import { CategoryInfo, ExtraIncome, FixedExpense, VariableExpense } from '../src/types/budget';
+import { fetchMonthsFromFirestore } from '../src/services/budgetSyncService';
 
 const noop = () => {};
 
@@ -499,10 +500,9 @@ describe('NITA — Auditoría Severidad Media: Regresiones y Soluciones', () => 
     assert.equal(reloadedServices?.badgeBg, '#e0f2fe', 'Debe preservar badgeBg');
     assert.equal(reloadedServices?.badgeText, '#0369a1', 'Debe preservar badgeText');
 
-    // Al copiar mes previo que contenía una categoría eliminada y un gasto apuntando a ella:
     const previousMonth = {
       ...createFreshMonthData(),
-      income: 600000,
+      income: 999999, // Valor desfasado para verificar recálculo estrictamente en base a INGRESOS
       savingsRate: 15,
       categories: [
         ...survivingGlobalCats,
@@ -512,13 +512,20 @@ describe('NITA — Auditoría Severidad Media: Regresiones y Soluciones', () => 
         { id: 'f_alive', name: 'Internet', amount: 25000, category: 'services', dueDate: 31, isPaid: true },
         { id: 'f_orphan', name: 'Cuota Gimnasio', amount: 18000, category: 'cat_deleted', dueDate: 10, isPaid: true },
       ],
+      extraIncomes: [
+        { id: 'ei_salary', description: 'Sueldo', amount: 500000, category: 'extra_salary', date: '2027-01-31', impactTarget: 'income' as const },
+        { id: 'ei_bonus', description: 'Bono', amount: 120000, category: 'cat_extra_deleted', date: '2027-01-15', impactTarget: 'income' as const },
+        { id: 'ei_jar', description: 'Venta', amount: 45000, category: 'extra_sale', date: '2027-01-29', impactTarget: 'jar' as const },
+      ],
     };
 
     const copied = buildCopiedMonthFromPrevious({
       currentMonth: createFreshMonthData(survivingGlobalCats),
       previousMonth,
       globalCategories: survivingGlobalCats,
-      targetDaysInMonth: 30, // e.g. Noviembre (30 días)
+      targetDaysInMonth: 28, // e.g. Febrero 2027 (28 días)
+      targetYear: 2027,
+      targetMonth: 1,
     });
 
     assert.equal(
@@ -529,8 +536,110 @@ describe('NITA — Auditoría Severidad Media: Regresiones y Soluciones', () => 
     const copiedOrphanExpense = copied.fixedExpenses.find(f => f.name === 'Cuota Gimnasio');
     assert.equal(copiedOrphanExpense?.category, 'other', 'El gasto fijo con categoría eliminada debe reasignarse a "other"');
     const copiedAliveExpense = copied.fixedExpenses.find(f => f.name === 'Internet');
-    assert.equal(copiedAliveExpense?.dueDate, 30, 'El vencimiento día 31 debe ajustarse al máximo de 30 días');
+    assert.equal(copiedAliveExpense?.dueDate, 28, 'El vencimiento día 31 debe ajustarse al máximo de 28 días');
     assert.equal(copiedAliveExpense?.isPaid, false, 'El estado pagado debe reiniciarse a false');
+
+    // Verificación de copiado de INGRESOS e impacto en INGRESO NETO MENSUAL
+    assert.equal(copied.extraIncomes?.length, 3, 'Debe copiar todos los ingresos del mes anterior');
+    assert.equal(
+      copied.income,
+      620000,
+      'INGRESO NETO MENSUAL debe impactarse exactamente por la suma de INGRESOS con impactTarget === "income"'
+    );
+    const copiedSalary = copied.extraIncomes?.find(ei => ei.description === 'Sueldo');
+    const copiedBonus = copied.extraIncomes?.find(ei => ei.description === 'Bono');
+    const copiedJarIncome = copied.extraIncomes?.find(ei => ei.description === 'Venta');
+    assert.notEqual(copiedSalary?.id, 'ei_salary', 'Debe generar nuevo ID para ingreso copiado');
+    assert.equal(copiedSalary?.date, '2027-02-28', 'La fecha del ingreso copiado debe ajustarse al mes y días válidos destino');
+    assert.equal(copiedBonus?.category, 'extra_interest', 'Categoría eliminada en ingreso debe hacer fallback a extra_interest');
+    assert.equal(copiedJarIncome?.impactTarget, 'jar', 'Debe preservar impactTarget "jar" sin sumarlo al ingreso neto');
+    assert.equal(copiedJarIncome?.date, '2027-02-28');
+  });
+
+  test('13. index.html define cabecera Content-Security-Policy estricta sin unsafe-inline/unsafe-eval en scripts y fetchMonthsFromFirestore verifica sesión activa', async () => {
+    const html = fs.readFileSync(path.resolve('index.html'), 'utf8');
+    const cspMatch = html.match(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i);
+    assert.ok(cspMatch && cspMatch[1], 'index.html debe incluir meta http-equiv="Content-Security-Policy"');
+    const csp = cspMatch[1];
+
+    assert.ok(csp.includes("default-src 'self'"), 'CSP debe definir default-src self');
+    assert.ok(csp.includes("object-src 'none'"), 'CSP debe bloquear object-src');
+    assert.ok(csp.includes("base-uri 'self'"), 'CSP debe restringir base-uri a self');
+    assert.ok(csp.includes("form-action 'self'"), 'CSP debe restringir form-action a self');
+    assert.ok(csp.includes('https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/svg/'), 'CSP debe permitir banderas Twemoji en img-src');
+    assert.ok(csp.includes('https://fonts.googleapis.com') && csp.includes('https://fonts.gstatic.com'), 'CSP debe permitir Google Fonts');
+
+    const scriptSrcMatch = csp.match(/script-src\s+([^;]+)/i);
+    assert.ok(scriptSrcMatch && scriptSrcMatch[1], 'CSP debe declarar directiva script-src');
+    assert.equal(scriptSrcMatch[1].includes("'unsafe-inline'"), false, 'script-src no debe permitir unsafe-inline');
+    assert.equal(scriptSrcMatch[1].includes("'unsafe-eval'"), false, 'script-src no debe permitir unsafe-eval');
+    assert.equal(/\s\*\s/.test(` ${scriptSrcMatch[1]} `), false, 'script-src no debe usar comodín *');
+
+    assert.ok(
+      html.includes('<meta name="referrer" content="strict-origin-when-cross-origin" />'),
+      'index.html debe configurar política de referrer segura'
+    );
+
+    await assert.rejects(
+      () => fetchMonthsFromFirestore('uid_sin_sesion_activa'),
+      /no hay sesión activa de Firebase Authentication/,
+      'fetchMonthsFromFirestore debe exigir sesión activa antes de consultar Firestore'
+    );
+    await assert.rejects(
+      () => fetchMonthsFromFirestore(''),
+      /identificador de usuario inválido/,
+      'fetchMonthsFromFirestore debe rechazar identificadores vacíos'
+    );
+  });
+
+  test('14. firestore.rules valida listas sin desactivarlas por categorías cargadas, tipifica jarAdjustments y exige formato ISO-8601 en timestamps', () => {
+    const rules = fs.readFileSync(path.resolve('firestore.rules'), 'utf8');
+
+    // 1. areValidCheckedMonthLists no debe condicionar deep checks a c.size() == 0
+    assert.equal(
+      rules.includes('areValidFixedSamples(f, c.size() == 0'),
+      false,
+      'areValidFixedSamples no debe desactivarse cuando el mes tiene categorías cargadas'
+    );
+    assert.equal(
+      rules.includes('areValidDatedSamples(v, c.size() == 0'),
+      false,
+      'areValidDatedSamples no debe desactivarse cuando el mes tiene categorías cargadas'
+    );
+    assert.equal(
+      rules.includes('areValidExtraIncomeSamples(e, c.size() == 0'),
+      false,
+      'areValidExtraIncomeSamples no debe desactivarse cuando el mes tiene categorías cargadas'
+    );
+    assert.ok(rules.includes('areValidUpdatedMonthLists(d, cur)'), 'Debe validar individualmente las listas modificadas en update');
+    assert.ok(rules.includes('areValidExtraIncomeSamples(l)'), 'extraIncomes debe validar múltiples muestras (head/mid/tail)');
+
+    // 2. jarAdjustments valida claves permitidas y valores numéricos
+    assert.ok(rules.includes('isValidJarAdjustmentsMap'), 'Debe existir validador estricto isValidJarAdjustmentsMap');
+    for (const jarKey of ["'1'", "'2'", "'3'", "'4'", "'5'", "'101'", "'102'", "'103'", "'104'", "'105'"]) {
+      assert.ok(
+        rules.includes(`m.get(${jarKey}, 0) is number`),
+        `isValidJarAdjustmentsMap debe validar tipo numérico para la clave ${jarKey}`
+      );
+    }
+
+    // 3. Timestamps validados con patrón ISO-8601 estricto (no cualquier string de 10..50 chars)
+    assert.ok(rules.includes('isValidIsoTimestampString'), 'Debe existir isValidIsoTimestampString');
+    assert.equal(
+      rules.includes("ts.matches('(?s)^.{10,50}$')"),
+      false,
+      'No debe aceptar texto arbitrario de 10 a 50 caracteres como timestamp'
+    );
+    const isoMatch = rules.match(/function isValidIsoTimestampString\(ts\)[\s\S]*?ts\.matches\('([^']+)'\)/);
+    assert.ok(isoMatch && isoMatch[1], 'Debe extraer regex de isValidIsoTimestampString');
+    const jsRegexStr = isoMatch[1].replace(/\\\\/g, '\\');
+    const isoRegex = new RegExp(jsRegexStr);
+    assert.equal(isoRegex.test('2026-12-02T12:05:00.000Z'), true);
+    assert.equal(isoRegex.test('2026-01-01T00:00:00Z'), true);
+    assert.equal(isoRegex.test('2026-12-02T12:05:00-03:00'), true);
+    assert.equal(isoRegex.test('2026-12-02'), true);
+    assert.equal(isoRegex.test('not-a-valid-iso-timestamp'), false);
+    assert.equal(isoRegex.test('2026-13-45T99:99:99Z'), false);
   });
 });
 

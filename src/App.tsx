@@ -564,9 +564,58 @@ function MainApp() {
 
     let isMounted = true;
     let isServerConfirmedInitDone = false;
+    let bufferedGlobalCategories: CategoryInfo[] | null = null;
+    let bufferedExtraIncomeCategories: CategoryInfo[] | null = null;
     setIsCloudSyncReady(false);
     isCloudSyncReadyRef.current = false;
     setSyncStatus('syncing');
+
+    const applyIncomingGlobalCategories = (remoteCats: CategoryInfo[]) => {
+      const queue = getPendingSyncQueue(user.uid);
+      const hasPendingCategories = queue.some(item => item.type === 'categories');
+      if (hasPendingCategories) {
+        return;
+      }
+
+      const catRes = applyRemoteGlobalCategoriesPersistence({
+        controller: persistenceControllerRef.current,
+        userId: user.uid,
+        remoteCats,
+        currentMonths: latestMonthsDataRef.current,
+        month: monthRef.current,
+        year: yearRef.current,
+        currency: currencyRef.current,
+      });
+
+      if (catRes.ok) {
+        isRemoteSyncRef.current = true;
+        latestMonthsDataRef.current = catRes.nextMonths;
+        setMonthsData(catRes.nextMonths);
+        setSyncStatus(canDeclareSyncedHelperRef.current() ? 'synced' : 'error');
+      } else {
+        setSyncStatus('error');
+      }
+    };
+
+    const applyIncomingExtraIncomeCategories = (remoteCats: CategoryInfo[]) => {
+      const queue = getPendingSyncQueue(user.uid);
+      const hasPendingExtraCats = queue.some(item => item.type === 'extraIncomeCategories');
+      if (hasPendingExtraCats) {
+        return;
+      }
+
+      const written = saveExtraIncomeCategories(remoteCats, user.uid, false);
+      const verified = written && verifyExtraIncomeCategoriesPersisted(remoteCats, user.uid, false);
+      if (verified) {
+        persistenceControllerRef.current.setCategoryPersistenceFailure(false);
+        extraIncomeCategoriesRef.current = remoteCats;
+        setExtraIncomeCategories(remoteCats);
+        setSyncStatus(canDeclareSyncedHelperRef.current() ? 'synced' : 'error');
+      } else {
+        persistenceControllerRef.current.setCategoryPersistenceFailure(true);
+        setSyncStatus('error');
+      }
+    };
 
     // 1. Suscripción en tiempo real a la colección completa /users/{userId}/months
     const unsubMonths = subscribeToUserMonths(
@@ -718,6 +767,17 @@ function MainApp() {
           setIsCloudSyncReady(true);
           isCloudSyncReadyRef.current = true;
 
+          if (bufferedGlobalCategories !== null) {
+            const buffered = bufferedGlobalCategories;
+            bufferedGlobalCategories = null;
+            applyIncomingGlobalCategories(buffered);
+          }
+          if (bufferedExtraIncomeCategories !== null) {
+            const bufferedExtra = bufferedExtraIncomeCategories;
+            bufferedExtraIncomeCategories = null;
+            applyIncomingExtraIncomeCategories(bufferedExtra);
+          }
+
           // Procesar cola pendiente si hubiese (incluyendo las subidas encoladas)
           const queue = getPendingSyncQueue(user.uid);
           if (queue.length > 0) {
@@ -798,36 +858,15 @@ function MainApp() {
       user.uid,
       (remoteCats, fromCache) => {
         if (!isMounted) return;
-        // La suscripción de categorías no debe modificar el estado antes de recibir la primera confirmación autoritativa de meses.
-        if (!isCloudSyncReadyRef.current) return;
         // No procesar snapshots provenientes únicamente de caché durante la inicialización
         if (fromCache) return;
-
-        // No borrar categorías locales que tengan operaciones pendientes de sincronización
-        const queue = getPendingSyncQueue(user.uid);
-        const hasPendingCategories = queue.some(item => item.type === 'categories');
-        if (hasPendingCategories) {
+        // Si los meses aún no confirmaron su snapshot inicial, almacenar categorías para aplicarlas inmediatamente después.
+        if (!isCloudSyncReadyRef.current) {
+          bufferedGlobalCategories = remoteCats;
           return;
         }
 
-        const catRes = applyRemoteGlobalCategoriesPersistence({
-          controller: persistenceControllerRef.current,
-          userId: user.uid,
-          remoteCats,
-          currentMonths: latestMonthsDataRef.current,
-          month: monthRef.current,
-          year: yearRef.current,
-          currency: currencyRef.current,
-        });
-
-        if (catRes.ok) {
-          isRemoteSyncRef.current = true;
-          latestMonthsDataRef.current = catRes.nextMonths;
-          setMonthsData(catRes.nextMonths);
-          setSyncStatus(canDeclareSyncedHelperRef.current() ? 'synced' : 'error');
-        } else {
-          setSyncStatus('error');
-        }
+        applyIncomingGlobalCategories(remoteCats);
       },
       (error) => {
         if (!isMounted) return;
@@ -844,26 +883,13 @@ function MainApp() {
       user.uid,
       (remoteCats, fromCache) => {
         if (!isMounted) return;
-        if (!isCloudSyncReadyRef.current) return;
         if (fromCache) return;
-
-        const queue = getPendingSyncQueue(user.uid);
-        const hasPendingExtraCats = queue.some(item => item.type === 'extraIncomeCategories');
-        if (hasPendingExtraCats) {
+        if (!isCloudSyncReadyRef.current) {
+          bufferedExtraIncomeCategories = remoteCats;
           return;
         }
 
-        const written = saveExtraIncomeCategories(remoteCats, user.uid, false);
-        const verified = written && verifyExtraIncomeCategoriesPersisted(remoteCats, user.uid, false);
-        if (verified) {
-          persistenceControllerRef.current.setCategoryPersistenceFailure(false);
-          extraIncomeCategoriesRef.current = remoteCats;
-          setExtraIncomeCategories(remoteCats);
-          setSyncStatus(canDeclareSyncedHelperRef.current() ? 'synced' : 'error');
-        } else {
-          persistenceControllerRef.current.setCategoryPersistenceFailure(true);
-          setSyncStatus('error');
-        }
+        applyIncomingExtraIncomeCategories(remoteCats);
       },
       (error) => {
         if (!isMounted) return;
@@ -2514,15 +2540,35 @@ function MainApp() {
 
       const targetDaysInMonth = getDaysInMonth(year, month);
       const globalCategories = loadGlobalCategories(user?.uid, isGuestMode);
+      const currentExtraIncomeCategories =
+        extraIncomeCategoriesRef.current?.length > 0
+          ? extraIncomeCategoriesRef.current
+          : loadExtraIncomeCategories(user?.uid, isGuestMode);
 
-      updateActiveMonth(current =>
-        buildCopiedMonthFromPrevious({
+      updateActiveMonth(current => {
+        const copied = buildCopiedMonthFromPrevious({
           currentMonth: current,
           previousMonth: prevMonthData,
           globalCategories,
           targetDaysInMonth,
-        })
-      );
+          extraIncomeCategories: currentExtraIncomeCategories,
+          targetYear: year,
+          targetMonth: month,
+        });
+
+        for (const f of copied.fixedExpenses || []) {
+          pendingFixedIdsRef.current.add(f.id);
+          deletedFixedIdsRef.current.delete(`${currentKey}::${f.id}`);
+          deletedFixedIdsRef.current.delete(f.id);
+        }
+        for (const ei of copied.extraIncomes || []) {
+          pendingExtraIncomeIdsRef.current.add(ei.id);
+          deletedExtraIncomeIdsRef.current.delete(`${currentKey}::${ei.id}`);
+          deletedExtraIncomeIdsRef.current.delete(ei.id);
+        }
+
+        return copied;
+      });
       setConfirmDialog(null);
       return;
     }
@@ -2776,8 +2822,12 @@ function MainApp() {
               isGuestMode={isGuestMode}
             />
 
-            {/* Optional Manual Clone Banner if current month is empty and previous month has data */}
-            {fixedExpenses.length === 0 && previousMonthData && previousMonthData.fixedExpenses.length > 0 && (
+            {/* Optional Manual Clone Banner if current month is empty and previous month has incomes or fixed expenses */}
+            {fixedExpenses.length === 0 &&
+              extraIncomes.length === 0 &&
+              previousMonthData &&
+              ((previousMonthData.fixedExpenses?.length || 0) > 0 ||
+                (previousMonthData.extraIncomes?.length || 0) > 0) && (
               <div className="bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-2.5 text-indigo-900 dark:text-indigo-200">
                   <Info className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />

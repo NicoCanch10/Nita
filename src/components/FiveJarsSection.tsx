@@ -59,7 +59,12 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
   lastAdjustmentLog,
 }) => {
   const t = getTranslations(language);
-  const { daysInMonth, extraDays, jar1Amount, weeklyJarAmount, jars } = remainingJars;
+  const { daysInMonth, extraDays, jars } = remainingJars;
+  const effectiveDaysInMonth =
+    year !== undefined && month !== undefined ? getDaysInMonth(year, month) : daysInMonth;
+  const hasExtraDays =
+    effectiveDaysInMonth > 28 && extraDays > 0 && jars.some(j => j.isExtraDaysJar);
+  const visibleJars = hasExtraDays ? jars : jars.filter(j => !j.isExtraDaysJar);
 
   const now = new Date();
   const currentRealYear = now.getFullYear();
@@ -76,7 +81,7 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
       : currentDay !== null;
 
   // Frascos que actualmente superaron el dinero disponible asignado (remaining < -0.005)
-  const exceededJars = jars.filter(j => j.remaining < -0.005);
+  const exceededJars = visibleJars.filter(j => j.remaining < -0.005);
   const [dismissedJars, setDismissedJars] = useState<Record<number, boolean>>({});
   const [adjustmentSuccess, setAdjustmentSuccess] = useState<string | null>(null);
 
@@ -87,9 +92,9 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
 
   // Frasco activo para el cartel principal de aviso
   const activeExceededJar = exceededJars.find(j => !dismissedJars[j.number]) || null;
-  const activeExceededIndex = activeExceededJar ? jars.findIndex(j => j.number === activeExceededJar.number) : -1;
+  const activeExceededIndex = activeExceededJar ? visibleJars.findIndex(j => j.number === activeExceededJar.number) : -1;
   const subsequentJars = activeExceededIndex >= 0 
-    ? jars.slice(activeExceededIndex + 1).filter(j => j.daysCount > 0)
+    ? visibleJars.slice(activeExceededIndex + 1).filter(j => j.daysCount > 0)
     : [];
   const isLastJar = activeExceededIndex >= 0 && subsequentJars.length === 0;
   const excessDiff = activeExceededJar ? Math.max(0, -activeExceededJar.remaining) : 0;
@@ -114,8 +119,8 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
 
   const handleConfirmAdjust = (targetJar: Frasco) => {
     if (!onAdjustExceededJar) return;
-    const idx = jars.findIndex(j => j.number === targetJar.number);
-    const subJars = jars.slice(idx + 1).filter(j => j.daysCount > 0);
+    const idx = visibleJars.findIndex(j => j.number === targetJar.number);
+    const subJars = visibleJars.slice(idx + 1).filter(j => j.daysCount > 0);
     const last = subJars.length === 0;
     const diff = Math.max(0, -targetJar.remaining);
 
@@ -158,15 +163,18 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
           </div>
           <div>
             <h2 className="text-base sm:text-lg lg:text-base xl:text-lg font-black text-slate-900 dark:text-white">
-              {t.fiveJarsTitle}
+              {hasExtraDays ? t.fiveJarsTitle : t.fourJarsTitle}
             </h2>
           </div>
         </div>
 
         {/* Controls: Extra Days Position Switcher & Remaining Badge */}
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 w-full lg:w-auto justify-between lg:justify-end">
-          {extraDays > 0 && (
-            <div className="flex flex-nowrap items-center gap-1 sm:gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs w-full sm:w-auto overflow-hidden shadow-2xs">
+          {hasExtraDays && (
+            <div
+              data-testid="extra-days-position-toggle"
+              className="flex flex-nowrap items-center gap-1 sm:gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs w-full sm:w-auto overflow-hidden shadow-2xs"
+            >
               <span className="text-3xs sm:text-2xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 pl-1.5 sm:pl-2 pr-0.5 sm:pr-1 flex items-center gap-1 shrink-0 whitespace-nowrap">
                 <CalendarRange className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
                 <span>{t.extraDaysLabel}</span>
@@ -340,9 +348,14 @@ export const FiveJarsSection: React.FC<FiveJarsSectionProps> = ({
         </div>
       )}
 
-      {/* The 5 Frascos Grid: Adaptable for Notebook (1024px-1399px) and PC (1400px+) in 5 columns */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 sm:gap-4 lg:gap-2.5 xl:gap-3.5 pc:gap-4 animate-in fade-in duration-200">
-        {jars.map((jar) => {
+      {/* The Jars Grid: 4 columns for exact 28-day months, 5 columns when Extra Days exist */}
+      <div
+        data-testid="jars-grid"
+        className={`grid grid-cols-1 sm:grid-cols-2 ${
+          visibleJars.length <= 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-5'
+        } gap-3.5 sm:gap-4 lg:gap-2.5 xl:gap-3.5 pc:gap-4 animate-in fade-in duration-200`}
+      >
+        {visibleJars.map((jar) => {
           const isCurrent =
             currentDay !== null &&
             jar.startDay > 0 &&

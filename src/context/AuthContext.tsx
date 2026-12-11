@@ -12,6 +12,11 @@ import {
   registerUserAccount,
   signInUserAccount,
   changeUserPassword,
+  requestPasswordReset as requestAuthPasswordReset,
+  verifyPasswordResetActionCode,
+  confirmPasswordResetWithCode,
+  linkRecoveryEmail as linkAuthRecoveryEmail,
+  resendRecoveryVerificationEmail,
   saveActiveSession,
   getActiveSession,
   isSessionRevokedError,
@@ -23,6 +28,7 @@ import {
   clearSyncSessionValidationState,
   setSyncSessionValidationState,
 } from '../lib/syncSessionGate';
+import { loadSelectedLanguage } from '../utils/languages';
 
 export const NITA_AUTH_CHOICE_KEY = 'nita_auth_choice';
 export const NITA_CACHED_USER_KEY = 'nita_cached_user';
@@ -33,6 +39,7 @@ export type AuthChoice = 'google' | 'password' | 'offline' | null;
 export interface CachedUserData {
   uid: string;
   email: string | null;
+  emailVerified?: boolean;
   displayName: string | null;
   photoURL: string | null;
   providerId?: string;
@@ -63,9 +70,15 @@ interface AuthContextValue {
   exitGuestMode: () => void;
   clearAuthError: () => void;
   signInWithGoogle: () => Promise<void>;
-  registerWithUsername: (username: string, password: string) => Promise<void>;
-  signInWithUsername: (username: string, password: string) => Promise<void>;
+  registerWithUsername: (username: string, password: string, recoveryEmail?: string) => Promise<void>;
+  signInWithUsername: (usernameOrEmail: string, password: string) => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  requestPasswordReset: (identifier: string) => Promise<{ email: string; neutralMessage: string }>;
+  verifyResetActionCode: (oobCode: string) => Promise<string>;
+  confirmResetPassword: (oobCode: string, newPassword: string) => Promise<void>;
+  linkRecoveryEmail: (currentPassword: string, recoveryEmail: string) => Promise<{ pendingEmail: string }>;
+  resendVerificationEmail: () => Promise<void>;
+  refreshUserProfile: () => Promise<void>;
   signOutUser: () => Promise<void>;
   verifySessionStatus: () => Promise<boolean>;
 }
@@ -93,6 +106,7 @@ function synthesizeUser(cached: CachedUserData, isOffline: boolean): NitaUser {
   return {
     uid: cached.uid,
     email: cached.email,
+    emailVerified: Boolean(cached.emailVerified),
     displayName: cached.displayName,
     photoURL: cached.photoURL,
     providerId: fallbackProvider,
@@ -128,6 +142,7 @@ export interface AuthTokenResultLike {
 export interface AuthUserLike {
   uid: string;
   email: string | null;
+  emailVerified?: boolean;
   displayName: string | null;
   photoURL: string | null;
   providerData?: Array<{
@@ -195,7 +210,7 @@ export function isValidPersistedSession(
 }
 
 function serializeFirebaseUser(
-  fbUser: Pick<AuthUserLike, 'uid' | 'email' | 'displayName' | 'photoURL' | 'providerData'>,
+  fbUser: Pick<AuthUserLike, 'uid' | 'email' | 'emailVerified' | 'displayName' | 'photoURL' | 'providerData'>,
   claims: Record<string, unknown>,
   fallbackSession?: CachedUserData | null
 ): { userData: CachedUserData; choice: 'google' | 'password'; valid: boolean } {
@@ -219,6 +234,7 @@ function serializeFirebaseUser(
       userData: {
         uid: fbUser.uid,
         email: null,
+        emailVerified: false,
         displayName,
         photoURL: null,
         providerId: 'password',
@@ -255,6 +271,7 @@ function serializeFirebaseUser(
       userData: {
         uid: fbUser.uid,
         email: visibleEmail,
+        emailVerified: Boolean(visibleEmail && fbUser.emailVerified),
         displayName,
         photoURL: null,
         providerId: 'password',
@@ -272,6 +289,7 @@ function serializeFirebaseUser(
     userData: {
       uid: fbUser.uid,
       email: fbUser.email,
+      emailVerified: Boolean(fbUser.emailVerified),
       displayName,
       photoURL: fbUser.photoURL,
       providerId,
@@ -908,10 +926,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const registerWithUsername = async (username: string, password: string) => {
+  const registerWithUsername = async (username: string, password: string, recoveryEmail?: string) => {
     setAuthError(null);
     try {
-      const userData = await registerUserAccount(username, password);
+      const userData = await registerUserAccount(username, password, {
+        recoveryEmail,
+        languageCode: loadSelectedLanguage(),
+      });
       const synth = synthesizeUser(userData, false);
       const activeOnline = Boolean(auth.currentUser && auth.currentUser.uid === userData.uid);
       setSyncSessionValidationState(userData.uid, activeOnline);
@@ -929,10 +950,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const signInWithUsername = async (username: string, password: string) => {
+  const signInWithUsername = async (usernameOrEmail: string, password: string) => {
     setAuthError(null);
     try {
-      const userData = await signInUserAccount(username, password);
+      const userData = await signInUserAccount(usernameOrEmail, password);
       const synth = synthesizeUser(userData, false);
       const activeOnline = Boolean(auth.currentUser && auth.currentUser.uid === userData.uid);
       setSyncSessionValidationState(userData.uid, activeOnline);
@@ -947,6 +968,70 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const msg = err instanceof Error ? err.message : String(err);
       setAuthError(msg);
       throw err;
+    }
+  };
+
+  const requestPasswordReset = async (identifier: string) => {
+    setAuthError(null);
+    return requestAuthPasswordReset(identifier, {
+      languageCode: loadSelectedLanguage(),
+    });
+  };
+
+  const verifyResetActionCode = async (oobCode: string) => {
+    setAuthError(null);
+    return verifyPasswordResetActionCode(oobCode);
+  };
+
+  const confirmResetPassword = async (oobCode: string, newPassword: string) => {
+    setAuthError(null);
+    await confirmPasswordResetWithCode(oobCode, newPassword);
+  };
+
+  const linkRecoveryEmail = async (currentPassword: string, recoveryEmail: string) => {
+    setAuthError(null);
+    try {
+      return await linkAuthRecoveryEmail(currentPassword, recoveryEmail, {
+        languageCode: loadSelectedLanguage(user?.uid, isGuestMode),
+      });
+    } catch (err: unknown) {
+      if (isSessionRevokedError(err)) {
+        const msg = err instanceof Error ? err.message : String(err);
+        await clearActiveSessionState(msg);
+      }
+      throw err;
+    }
+  };
+
+  const resendVerificationEmail = async () => {
+    setAuthError(null);
+    try {
+      await resendRecoveryVerificationEmail({
+        languageCode: loadSelectedLanguage(user?.uid, isGuestMode),
+      });
+    } catch (err: unknown) {
+      if (isSessionRevokedError(err)) {
+        const msg = err instanceof Error ? err.message : String(err);
+        await clearActiveSessionState(msg);
+      }
+      throw err;
+    }
+  };
+
+  const refreshUserProfile = async () => {
+    const fbUser = auth.currentUser;
+    if (!fbUser) return;
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      await fbUser.reload().catch(() => {});
+    }
+    await verifySessionStatus();
+    if (auth.currentUser && auth.currentUser.uid === fbUser.uid) {
+      const tokenResult = await auth.currentUser.getIdTokenResult(false).catch(() => null);
+      const claims = (tokenResult?.claims || {}) as Record<string, unknown>;
+      const { userData, valid } = serializeFirebaseUser(auth.currentUser, claims, getActiveSession());
+      if (valid) {
+        void ensureUserProfileDoc(userData);
+      }
     }
   };
 
@@ -1003,6 +1088,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         registerWithUsername,
         signInWithUsername,
         changePassword,
+        requestPasswordReset,
+        verifyResetActionCode,
+        confirmResetPassword,
+        linkRecoveryEmail,
+        resendVerificationEmail,
+        refreshUserProfile,
         signOutUser,
         verifySessionStatus,
       }}

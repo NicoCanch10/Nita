@@ -24,6 +24,7 @@ import { MetricCards } from '../src/components/MetricCards';
 import { FixedExpensesSection } from '../src/components/FixedExpensesSection';
 import { DailyExpensesSection } from '../src/components/DailyExpensesSection';
 import { ExtraIncomesSection } from '../src/components/ExtraIncomesSection';
+import { FiveJarsSection } from '../src/components/FiveJarsSection';
 import { SettingsMenu } from '../src/components/SettingsMenu';
 import { AuthProvider } from '../src/context/AuthContext';
 import { buildResetMonthData } from '../src/utils/storage';
@@ -402,5 +403,82 @@ describe('NITA — Auditoría Severidad Menor: Soluciones y Verificación', () =
     assert.ok(appSource.includes("confirmDialog.type === 'resetMonth'"));
     assert.ok(appSource.includes('buildResetMonthData'));
     assert.ok(appSource.includes('revertCrossMonthOverbudgetTransfer'));
+  });
+
+  test('12. Mes exacto de 4 semanas (Febrero 28 días, ej. 2026 y 2027) elimina el frasco Días Extras y el selector de posición; Febrero bisiesto (29 días) los conserva', () => {
+    // Febrero 2026 y Febrero 2027: 28 días exactos (4 semanas), tanto en posición 'end' como 'start'
+    for (const targetYear of [2026, 2027]) {
+      for (const pos of ['end', 'start'] as const) {
+        const feb28Calc = calculateFiveJars(targetYear, 1, 280000, 'remaining', [], pos);
+        assert.equal(feb28Calc.daysInMonth, 28, `Febrero ${targetYear} debe tener 28 días`);
+        assert.equal(feb28Calc.extraDays, 0, `Febrero ${targetYear} no tiene días extras`);
+        assert.equal(feb28Calc.jars.length, 4, `Febrero ${targetYear} (${pos}) debe generar exactamente 4 frascos`);
+        assert.equal(feb28Calc.jars.some(j => j.isExtraDaysJar), false, `Febrero ${targetYear} no debe incluir frasco de Días Extras`);
+        assert.deepEqual(
+          feb28Calc.jars.map(j => j.title),
+          ['Semana 1', 'Semana 2', 'Semana 3', 'Semana 4']
+        );
+        assert.deepEqual(
+          feb28Calc.jars.map(j => [j.startDay, j.endDay]),
+          [
+            [1, 7],
+            [8, 14],
+            [15, 21],
+            [22, 28],
+          ]
+        );
+
+        const feb28Html = renderToStaticMarkup(
+          React.createElement(FiveJarsSection, {
+            remainingJars: feb28Calc,
+            currency: 'ARS',
+            currentDay: 10,
+            monthlyRemaining: 280000,
+            extraDaysPosition: pos,
+            onExtraDaysPositionChange: noop,
+            language: 'es',
+            year: targetYear,
+            month: 1,
+          })
+        );
+        assert.ok(feb28Html.includes('Distribución en 4 Frascos'));
+        assert.ok(feb28Html.includes('lg:grid-cols-4'));
+        assert.equal(feb28Html.includes('lg:grid-cols-5'), false);
+        assert.equal(feb28Html.includes('data-testid="extra-days-position-toggle"'), false);
+        assert.equal(feb28Html.includes('Primeros días'), false);
+        assert.equal(feb28Html.includes('Últimos días'), false);
+        assert.equal(feb28Html.includes('Días Extras'), false);
+        assert.equal(feb28Html.includes('Sin días extras'), false);
+      }
+    }
+
+    // Febrero bisiesto 2024 y 2028: 29 días (1 día extra -> conserva 5 frascos y selector)
+    for (const leapYear of [2024, 2028]) {
+      const feb29Calc = calculateFiveJars(leapYear, 1, 290000, 'remaining', [], 'end');
+      assert.equal(feb29Calc.daysInMonth, 29);
+      assert.equal(feb29Calc.extraDays, 1);
+      assert.equal(feb29Calc.jars.length, 5);
+      assert.equal(feb29Calc.jars.some(j => j.isExtraDaysJar), true);
+
+      const feb29Html = renderToStaticMarkup(
+        React.createElement(FiveJarsSection, {
+          remainingJars: feb29Calc,
+          currency: 'ARS',
+          currentDay: 10,
+          monthlyRemaining: 290000,
+          extraDaysPosition: 'end',
+          onExtraDaysPositionChange: noop,
+          language: 'es',
+          year: leapYear,
+          month: 1,
+        })
+      );
+      assert.ok(feb29Html.includes('Distribución en 5 Frascos'));
+      assert.ok(feb29Html.includes('lg:grid-cols-5'));
+      assert.ok(feb29Html.includes('data-testid="extra-days-position-toggle"'));
+      assert.ok(feb29Html.includes('Días Extras'));
+      assert.ok(feb29Html.includes('Primeros días'));
+      assert.ok(feb29Html.includes('Últimos días'));
+    }
   });
 });

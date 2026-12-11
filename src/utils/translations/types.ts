@@ -37,6 +37,7 @@ export interface Translations {
   
   // 5 Jars Section
   fiveJarsTitle: string;
+  fourJarsTitle: string;
   extraDaysLabel: string;
   extraDaysFirst: string;
   extraDaysLast: string;
@@ -198,6 +199,11 @@ export interface Translations {
   authUsernameHint: string;
   authPasswordLabel: string;
   authPasswordHint: string;
+  authPassReqLength: string;
+  authPassReqCase: string;
+  authPassReqNumber: string;
+  authPassReqSymbol: string;
+  authPassReqNotCommon: string;
   authConfirmPasswordLabel: string;
   authSigningInBtn: string;
   authCreatingAccountBtn: string;
@@ -213,6 +219,23 @@ export interface Translations {
   authErrPasswordsMismatch: string;
   authErrSignIn: string;
   authErrCreateAccount: string;
+  authLoginIdentifierLabel: string;
+  authLoginIdentifierPlaceholder: string;
+  authRecoveryEmailLabel: string;
+  authRecoveryEmailOptionalHint: string;
+  authForgotPasswordLink: string;
+  authResetTitle: string;
+  authResetDesc: string;
+  authResetEmailLabel: string;
+  authResetEmailPlaceholder: string;
+  authResetSendBtn: string;
+  authResetSendingBtn: string;
+  authBackToLoginBtn: string;
+  authResetNewPassTitle: string;
+  authResetNewPassDesc: string;
+  authResetConfirmBtn: string;
+  authResetConfirmSuccess: string;
+  authErrMissingIdentifier: string;
 
   // Header Greeting & Guest Banner
   headerGreeting: string;
@@ -256,6 +279,20 @@ export interface Translations {
   accountPasswordMismatch: string;
   accountPasswordUpdated: string;
   accountPasswordFailed: string;
+  accountRecoveryEmailBtn: string;
+  accountHideRecoveryEmailBtn: string;
+  accountRecoveryStatusLabel: string;
+  accountRecoveryVerified: string;
+  accountRecoveryPending: string;
+  accountRecoveryMissing: string;
+  accountRecoveryInputLabel: string;
+  accountRecoveryHint: string;
+  accountSaveRecoveryBtn: string;
+  accountSavingRecoveryBtn: string;
+  accountRecoverySentSuccess: string;
+  accountResendVerificationBtn: string;
+  accountVerificationResent: string;
+  accountRefreshVerificationBtn: string;
   accountSignOutBtn: string;
   accountGuestHeading: string;
   accountGuestDesc: string;

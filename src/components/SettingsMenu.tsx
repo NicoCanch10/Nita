@@ -40,9 +40,14 @@ import {
   EyeOff,
   AlertCircle,
   Loader2,
-  RotateCcw
+  RotateCcw,
+  Mail
 } from 'lucide-react';
-import { validatePasswordFormat } from '../services/authAccountService';
+import {
+  validatePasswordFormat,
+  validateRecoveryEmailFormat,
+} from '../services/authAccountService';
+import { PasswordRequirementsHint } from './PasswordRequirementsHint';
 
 interface SettingsMenuProps {
   currency: CurrencyCode;
@@ -96,7 +101,19 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   const [isOpen, setIsOpen] = useState(initialOpen);
   const menuRef = useRef<HTMLDivElement>(null);
   const { isInstalled } = usePWAInstall();
-  const { user, signOutUser, changePassword, isGuestMode, exitGuestMode, isFirebaseAuthActive, isOnline, isOfflineSession } = useAuth();
+  const {
+    user,
+    signOutUser,
+    changePassword,
+    linkRecoveryEmail,
+    resendVerificationEmail,
+    refreshUserProfile,
+    isGuestMode,
+    exitGuestMode,
+    isFirebaseAuthActive,
+    isOnline,
+    isOfflineSession
+  } = useAuth();
 
   // Password change state (for password accounts)
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
@@ -107,11 +124,26 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [changePasswordError, setChangePasswordError] = useState<string | null>(null);
   const [changePasswordSuccess, setChangePasswordSuccess] = useState<string | null>(null);
+
+  // Recovery email state (for password accounts)
+  const [isRecoveryEmailOpen, setIsRecoveryEmailOpen] = useState(false);
+  const [recoveryEmailInput, setRecoveryEmailInput] = useState('');
+  const [recoveryPasswordInput, setRecoveryPasswordInput] = useState('');
+  const [isLinkingRecoveryEmail, setIsLinkingRecoveryEmail] = useState(false);
+  const [isResendingVerification, setIsResendingVerification] = useState(false);
+  const [isRefreshingVerification, setIsRefreshingVerification] = useState(false);
+  const [recoveryEmailError, setRecoveryEmailError] = useState<string | null>(null);
+  const [recoveryEmailSuccess, setRecoveryEmailSuccess] = useState<string | null>(null);
+
   const isNitaPasswordAccount = Boolean(
     user &&
       (user.providerId === 'password' ||
         user.providerData?.some((p) => p.providerId === 'password') ||
         user.uid.startsWith('usr_'))
+  );
+  const hasRealEmail = Boolean(user?.email && !user.email.toLowerCase().endsWith('@users.nita.app'));
+  const isRecoveryEmailVerified = Boolean(
+    hasRealEmail && (user as { emailVerified?: boolean } | null)?.emailVerified
   );
   const scopedUserId = isGuestMode ? undefined : user?.uid;
 
@@ -178,7 +210,10 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
       return;
     }
 
-    const passCheck = validatePasswordFormat(newPasswordInput);
+    const passCheck = validatePasswordFormat(newPasswordInput, {
+      username: user?.displayName || undefined,
+      email: user?.email || undefined,
+    });
     if (!passCheck.valid) {
       setChangePasswordError(passCheck.error || t.accountPasswordInvalidNew);
       return;
@@ -201,6 +236,64 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
       setChangePasswordError(msg);
     } finally {
       setIsChangingPassword(false);
+    }
+  };
+
+  const handleLinkRecoverySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRecoveryEmailError(null);
+    setRecoveryEmailSuccess(null);
+
+    const emailCheck = validateRecoveryEmailFormat(recoveryEmailInput);
+    if (!emailCheck.valid || !emailCheck.normalized) {
+      setRecoveryEmailError(emailCheck.error || t.accountPasswordFailed);
+      return;
+    }
+
+    if (!recoveryPasswordInput) {
+      setRecoveryEmailError(t.accountPasswordMissingCurrent);
+      return;
+    }
+
+    try {
+      setIsLinkingRecoveryEmail(true);
+      const result = await linkRecoveryEmail(recoveryPasswordInput, emailCheck.normalized);
+      setRecoveryPasswordInput('');
+      setRecoveryEmailInput('');
+      setRecoveryEmailSuccess(
+        t.accountRecoverySentSuccess.replace('{email}', result.pendingEmail)
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : t.accountPasswordFailed;
+      setRecoveryEmailError(msg);
+    } finally {
+      setIsLinkingRecoveryEmail(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    setRecoveryEmailError(null);
+    setRecoveryEmailSuccess(null);
+    try {
+      setIsResendingVerification(true);
+      await resendVerificationEmail();
+      setRecoveryEmailSuccess(t.accountVerificationResent);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : t.accountPasswordFailed;
+      setRecoveryEmailError(msg);
+    } finally {
+      setIsResendingVerification(false);
+    }
+  };
+
+  const handleRefreshVerification = async () => {
+    setRecoveryEmailError(null);
+    setRecoveryEmailSuccess(null);
+    try {
+      setIsRefreshingVerification(true);
+      await refreshUserProfile();
+    } finally {
+      setIsRefreshingVerification(false);
     }
   };
 
@@ -661,6 +754,24 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                       )}
                     </div>
                   </div>
+                  {isNitaPasswordAccount && (
+                    <div className="flex items-center justify-between pt-1 border-t border-slate-200/50 dark:border-slate-700/50 text-[10px]">
+                      <span className="text-slate-500 dark:text-slate-400">{t.accountRecoveryStatusLabel}</span>
+                      <span
+                        className={`font-bold ${
+                          isRecoveryEmailVerified
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-amber-600 dark:text-amber-400'
+                        }`}
+                      >
+                        {isRecoveryEmailVerified
+                          ? t.accountRecoveryVerified
+                          : hasRealEmail
+                            ? t.accountRecoveryPending
+                            : t.accountRecoveryMissing}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {user && onManualSync && (
@@ -675,6 +786,144 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                     <RefreshCw className={`w-3.5 h-3.5 ${isSyncingManual ? 'animate-spin' : ''}`} />
                     <span>{isSyncingManual ? t.accountSyncingCloud : t.accountSyncNowBtn}</span>
                   </button>
+                )}
+
+                {isNitaPasswordAccount && (
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsRecoveryEmailOpen(!isRecoveryEmailOpen);
+                        setRecoveryEmailError(null);
+                        setRecoveryEmailSuccess(null);
+                      }}
+                      className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-800 dark:text-slate-200 font-bold rounded-xl transition-colors cursor-pointer text-2xs border border-slate-200 dark:border-slate-700"
+                    >
+                      <Mail className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      <span>
+                        {isRecoveryEmailOpen
+                          ? t.accountHideRecoveryEmailBtn
+                          : t.accountRecoveryEmailBtn}
+                      </span>
+                    </button>
+
+                    {isRecoveryEmailOpen && (
+                      <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                        {recoveryEmailError && (
+                          <div className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-3xs flex items-start gap-1.5">
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-rose-500" />
+                            <span>{recoveryEmailError}</span>
+                          </div>
+                        )}
+                        {recoveryEmailSuccess && (
+                          <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300 text-3xs flex items-start gap-1.5">
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-600" />
+                            <span>{recoveryEmailSuccess}</span>
+                          </div>
+                        )}
+
+                        {(!isOnline || isOfflineSession || !isFirebaseAuthActive) && (
+                          <p className="text-3xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-xl p-2">
+                            {t.accountPasswordOfflineWarn}
+                          </p>
+                        )}
+
+                        {hasRealEmail && !isRecoveryEmailVerified && (
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={handleResendVerification}
+                              disabled={isResendingVerification || !isOnline || isOfflineSession || !isFirebaseAuthActive}
+                              className="flex-1 py-1.5 px-2.5 rounded-lg bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-200 font-bold text-3xs cursor-pointer disabled:opacity-50"
+                            >
+                              {isResendingVerification ? '...' : t.accountResendVerificationBtn}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleRefreshVerification}
+                              disabled={isRefreshingVerification || !isOnline}
+                              className="py-1.5 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-3xs cursor-pointer disabled:opacity-50"
+                            >
+                              {isRefreshingVerification ? '...' : t.accountRefreshVerificationBtn}
+                            </button>
+                          </div>
+                        )}
+
+                        <form onSubmit={handleLinkRecoverySubmit} className="space-y-2">
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                            {t.accountRecoveryHint}
+                          </p>
+
+                          <div className="space-y-1">
+                            <label className="text-3xs font-bold text-slate-600 dark:text-slate-300">
+                              {t.accountRecoveryInputLabel}
+                            </label>
+                            <input
+                              type="email"
+                              autoComplete="email"
+                              value={recoveryEmailInput}
+                              onChange={(e) => {
+                                setRecoveryEmailInput(e.target.value);
+                                setRecoveryEmailError(null);
+                              }}
+                              disabled={isLinkingRecoveryEmail}
+                              placeholder={t.authResetEmailPlaceholder}
+                              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold focus:outline-hidden focus:border-blue-500"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-3xs font-bold text-slate-600 dark:text-slate-300">
+                              {t.accountCurrentPassword}
+                            </label>
+                            <input
+                              type={showChangePasswords ? 'text' : 'password'}
+                              autoComplete="current-password"
+                              value={recoveryPasswordInput}
+                              onChange={(e) => {
+                                setRecoveryPasswordInput(e.target.value);
+                                setRecoveryEmailError(null);
+                              }}
+                              disabled={isLinkingRecoveryEmail}
+                              placeholder="••••••••"
+                              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold focus:outline-hidden focus:border-blue-500"
+                            />
+                          </div>
+
+                          <div className="flex flex-col gap-1.5">
+                            <button
+                              type="submit"
+                              disabled={isLinkingRecoveryEmail || !isOnline || isOfflineSession || !isFirebaseAuthActive}
+                              className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white font-extrabold rounded-xl transition-colors cursor-pointer text-2xs disabled:opacity-50 disabled:pointer-events-none"
+                            >
+                              {isLinkingRecoveryEmail ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  <span>{t.accountSavingRecoveryBtn}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Mail className="w-3.5 h-3.5" />
+                                  <span>{t.accountSaveRecoveryBtn}</span>
+                                </>
+                              )}
+                            </button>
+
+                            {!hasRealEmail && (
+                              <button
+                                type="button"
+                                onClick={handleRefreshVerification}
+                                disabled={isRefreshingVerification || !isOnline}
+                                className="w-full py-1.5 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-3xs cursor-pointer disabled:opacity-50"
+                              >
+                                {isRefreshingVerification ? '...' : t.accountRefreshVerificationBtn}
+                              </button>
+                            )}
+                          </div>
+                        </form>
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 {isNitaPasswordAccount && (
@@ -758,6 +1007,12 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                             disabled={isChangingPassword}
                             placeholder="••••••••"
                             className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold focus:outline-hidden focus:border-blue-500"
+                          />
+                          <PasswordRequirementsHint
+                            password={newPasswordInput}
+                            username={user?.displayName || undefined}
+                            email={user?.email || undefined}
+                            t={t}
                           />
                         </div>
 

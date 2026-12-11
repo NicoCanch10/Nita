@@ -73,8 +73,17 @@ export function getMonthJarRanges(
   const extraDaysTitle = labels?.extraDaysTitle || 'Días Extras';
   const weekPrefix = labels?.weekPrefix || 'Semana';
 
-  const jar1Start = extraDaysPosition === 'start' ? (extraDays > 0 ? 1 : 0) : (extraDays > 0 ? 29 : 0);
-  const jar1End = extraDaysPosition === 'start' ? (extraDays > 0 ? extraDays : 0) : (extraDays > 0 ? daysInMonth : 0);
+  if (extraDays === 0) {
+    return [
+      { number: 2, title: `${weekPrefix} 1`, startDay: 1, endDay: 7, daysCount: 7, isExtraDaysJar: false },
+      { number: 3, title: `${weekPrefix} 2`, startDay: 8, endDay: 14, daysCount: 7, isExtraDaysJar: false },
+      { number: 4, title: `${weekPrefix} 3`, startDay: 15, endDay: 21, daysCount: 7, isExtraDaysJar: false },
+      { number: 5, title: `${weekPrefix} 4`, startDay: 22, endDay: 28, daysCount: 7, isExtraDaysJar: false },
+    ];
+  }
+
+  const jar1Start = extraDaysPosition === 'start' ? 1 : 29;
+  const jar1End = extraDaysPosition === 'start' ? extraDays : daysInMonth;
 
   const extraDaysRange: MonthJarRange = {
     number: 1,

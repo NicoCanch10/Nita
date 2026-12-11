@@ -102,18 +102,32 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
     }
   });
 
-  test('Configuración de reglas: el archivo firestore.rules existe, tiene sintaxis endurecida y sin bypasses legacy', () => {
+  test('Configuración de reglas: el archivo firestore.rules existe, tiene sintaxis endurecida y sin definiciones legacy ni bypasses', () => {
     const rules = fs.readFileSync(RULES_PATH, 'utf8');
     assert.ok(rules.length > 500, 'El archivo firestore.rules debe contener contenido sustancial');
     assert.ok(rules.includes("rules_version = '2'"), 'Debe especificar rules_version 2');
+    assert.ok(rules.includes('match /{document=**}'), 'Debe incluir bloqueo global por defecto (Default Deny)');
     assert.ok(rules.includes('hasOnly'), 'Debe incluir validaciones de hasOnly');
     assert.ok(rules.includes('affectedKeys()'), 'Debe restringir claves modificadas en update');
-    assert.ok(rules.includes('nita_password'), 'Debe validar provider nita_password para cuentas usr_*');
-    assert.ok(rules.includes('minSessionEpoch'), 'Debe validar minSessionEpoch en /userSecurity/{uid}');
-    assert.ok(rules.includes('match /accounts/{usernameLower}'), 'Debe definir bloqueo explícito para /accounts');
-    assert.ok(rules.includes('match /accountSecrets/{usernameLower}'), 'Debe definir bloqueo explícito para /accountSecrets');
-    assert.ok(rules.includes('match /userSecurity/{uid}'), 'Debe definir bloqueo explícito para /userSecurity');
-    assert.ok(rules.includes('match /authRateLimits/{bucketKey}'), 'Debe definir bloqueo explícito para /authRateLimits');
+    assert.ok(rules.includes('isAuthorizedOwner(userId)'), 'Debe validar propietario autenticado mediante isAuthorizedOwner');
+
+    for (const legacyToken of [
+      'nita_password',
+      'minSessionEpoch',
+      'hasValidUserSecurityDoc',
+      'hasValidNitaSecurityEpoch',
+      'match /accounts/{usernameLower}',
+      'match /accountSecrets/{usernameLower}',
+      'match /userSecurity/{uid}',
+      'match /authRateLimits/{bucketKey}',
+    ]) {
+      assert.strictEqual(
+        rules.includes(legacyToken),
+        false,
+        `NO debe quedar definición legacy sin uso en firestore.rules: ${legacyToken}`
+      );
+    }
+
     assert.strictEqual(
       rules.includes('|| (userId is string && userId.size() > 0)'),
       false,
@@ -132,17 +146,27 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
 
     const blueprint = JSON.parse(fs.readFileSync(BLUEPRINT_PATH, 'utf8')) as {
       firestore?: Record<string, unknown>;
+      entities?: Record<string, unknown>;
     };
     for (const expectedPath of [
       '/users/{userId}',
       '/users/{userId}/categories/global',
+      '/users/{userId}/categories/extraIncomes',
       '/users/{userId}/months/{monthKey}',
+    ]) {
+      assert.ok(blueprint.firestore?.[expectedPath], `firebase-blueprint.json debe declarar ${expectedPath}`);
+    }
+    for (const legacyPath of [
       '/accounts/{usernameLower}',
       '/accountSecrets/{usernameLower}',
       '/userSecurity/{uid}',
       '/authRateLimits/{bucketKey}',
     ]) {
-      assert.ok(blueprint.firestore?.[expectedPath], `firebase-blueprint.json debe declarar ${expectedPath}`);
+      assert.strictEqual(
+        Boolean(blueprint.firestore?.[legacyPath]),
+        false,
+        `firebase-blueprint.json no debe conservar ruta legacy sin uso: ${legacyPath}`
+      );
     }
   });
 
@@ -538,44 +562,38 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
     );
   });
 
-  test('23. Colecciones privadas del backend (/accounts, /accountSecrets, /userSecurity, /authRateLimits) -> DENEGADO para todo cliente', async (t) => {
+  test('23. Colecciones no declaradas (/accounts, /accountSecrets, /userSecurity, /authRateLimits) -> DENEGADO por Default Deny global', async (t) => {
     if (!isEmulatorAvailable || !testEnv) {
       t.skip('Emulador de Firestore no disponible en este entorno');
       return;
     }
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const adminDb = ctx.firestore();
-      await setDoc(doc(adminDb, 'accounts', 'alice'), { userId: 'usr_alice', usernameLower: 'alice' });
-      await setDoc(doc(adminDb, 'accountSecrets', 'alice'), { userId: 'usr_alice', sessionEpoch: 1 });
-      await setDoc(doc(adminDb, 'userSecurity', 'usr_alice'), {
-        uid: 'usr_alice',
-        usernameLower: 'alice',
-        minSessionEpoch: 1,
-      });
+      await setDoc(doc(adminDb, 'accounts', 'alice'), { userId: 'uid_alice', usernameLower: 'alice' });
+      await setDoc(doc(adminDb, 'accountSecrets', 'alice'), { userId: 'uid_alice' });
+      await setDoc(doc(adminDb, 'userSecurity', 'uid_alice'), { uid: 'uid_alice' });
       await setDoc(doc(adminDb, 'authRateLimits', 'ip_1'), { attemptsInWindow: 1 });
     });
 
     const contexts = [
       testEnv.unauthenticatedContext(),
       testEnv.authenticatedContext('google_user_1'),
-      testEnv.authenticatedContext('usr_alice', { provider: 'nita_password', sessionEpoch: 1 }),
+      testEnv.authenticatedContext('password_uid_alice', { firebase: { sign_in_provider: 'password' } }),
     ];
 
     for (const ctx of contexts) {
       const db = ctx.firestore();
       await assertFails(getDoc(doc(db, 'accounts', 'alice')));
       await assertFails(getDocs(collection(db, 'accounts')));
-      await assertFails(setDoc(doc(db, 'accounts', 'alice'), { userId: 'usr_alice' }));
+      await assertFails(setDoc(doc(db, 'accounts', 'alice'), { userId: 'uid_alice' }));
 
       await assertFails(getDoc(doc(db, 'accountSecrets', 'alice')));
       await assertFails(getDocs(collection(db, 'accountSecrets')));
       await assertFails(setDoc(doc(db, 'accountSecrets', 'alice'), { sessionEpoch: 99 }));
 
-      await assertFails(getDoc(doc(db, 'userSecurity', 'usr_alice')));
+      await assertFails(getDoc(doc(db, 'userSecurity', 'uid_alice')));
       await assertFails(getDocs(collection(db, 'userSecurity')));
-      await assertFails(
-        setDoc(doc(db, 'userSecurity', 'usr_alice'), { uid: 'usr_alice', minSessionEpoch: 1 })
-      );
+      await assertFails(setDoc(doc(db, 'userSecurity', 'uid_alice'), { uid: 'uid_alice' }));
 
       await assertFails(getDoc(doc(db, 'authRateLimits', 'ip_1')));
       await assertFails(getDocs(collection(db, 'authRateLimits')));
@@ -583,41 +601,27 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
     }
   });
 
-  test('24. Cuenta propia usr_* con claims válidos y /userSecurity consistente -> PERMITIDO (CRUD + list)', async (t) => {
+  test('24. Cuenta nativa Email/Password (usuario/contraseña) sobre propio recurso -> PERMITIDO (CRUD + list)', async (t) => {
     if (!isEmulatorAvailable || !testEnv) {
       t.skip('Emulador de Firestore no disponible en este entorno');
       return;
     }
-    const uid = 'usr_alice';
-    await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      const adminDb = ctx.firestore();
-      await setDoc(doc(adminDb, 'userSecurity', uid), {
-        uid,
-        usernameLower: 'alice',
-        minSessionEpoch: 1,
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-      });
-      await setDoc(doc(adminDb, 'users', uid), {
-        uid,
-        displayName: 'Alice',
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-      });
-    });
-
+    const uid = 'pwd_alice_uid_01';
     const db = testEnv
-      .authenticatedContext(uid, { provider: 'nita_password', sessionEpoch: 1 })
+      .authenticatedContext(uid, { firebase: { sign_in_provider: 'password' } })
       .firestore();
 
-    await assertSucceeds(getDoc(doc(db, 'users', uid)));
     await assertSucceeds(
-      setDoc(
-        doc(db, 'users', uid),
-        { uid, currency: 'ARS', language: 'es', updatedAt: new Date().toISOString() },
-        { merge: true }
-      )
+      setDoc(doc(db, 'users', uid), {
+        uid,
+        displayName: 'Alice',
+        currency: 'ARS',
+        language: 'es',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: new Date().toISOString(),
+      })
     );
+    await assertSucceeds(getDoc(doc(db, 'users', uid)));
     await assertSucceeds(
       setDoc(doc(db, 'users', uid, 'categories', 'global'), {
         userId: uid,
@@ -629,113 +633,28 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
     await assertSucceeds(getDocs(collection(db, 'users', uid, 'months')));
   });
 
-  test('25. Cuenta usr_* sin /userSecurity/{uid} (fail-closed) -> DENEGADO', async (t) => {
-    if (!isEmulatorAvailable || !testEnv) {
-      t.skip('Emulador de Firestore no disponible en este entorno');
-      return;
-    }
-    const uid = 'usr_sin_security';
-    const db = testEnv
-      .authenticatedContext(uid, { provider: 'nita_password', sessionEpoch: 1 })
-      .firestore();
-
-    await assertFails(getDoc(doc(db, 'users', uid)));
-    await assertFails(setDoc(doc(db, 'users', uid), { uid, updatedAt: new Date().toISOString() }));
-    await assertFails(setDoc(doc(db, 'users', uid, 'months', '2026-10'), buildValidMonthPayload(uid)));
-    await assertFails(getDocs(collection(db, 'users', uid, 'months')));
-  });
-
-  test('26. Cuenta usr_* sin provider nita_password o UID no-usr_* con provider nita_password -> DENEGADO', async (t) => {
-    if (!isEmulatorAvailable || !testEnv) {
-      t.skip('Emulador de Firestore no disponible en este entorno');
-      return;
-    }
-    await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      await setDoc(doc(ctx.firestore(), 'userSecurity', 'usr_alice'), {
-        uid: 'usr_alice',
-        usernameLower: 'alice',
-        minSessionEpoch: 1,
-      });
-    });
-
-    const missingProviderDb = testEnv.authenticatedContext('usr_alice').firestore();
-    await assertFails(getDoc(doc(missingProviderDb, 'users', 'usr_alice')));
-    await assertFails(
-      setDoc(doc(missingProviderDb, 'users', 'usr_alice', 'months', '2026-10'), buildValidMonthPayload('usr_alice'))
-    );
-
-    const forgedProviderDb = testEnv
-      .authenticatedContext('google_uid_1', { provider: 'nita_password', sessionEpoch: 1 })
-      .firestore();
-    await assertFails(
-      setDoc(doc(forgedProviderDb, 'users', 'google_uid_1'), {
-        uid: 'google_uid_1',
-        updatedAt: new Date().toISOString(),
-      })
-    );
-  });
-
-  test('27. Cuenta usr_* con sessionEpoch obsoleto (< minSessionEpoch tras cambio de contraseña) -> DENEGADO inmediatamente', async (t) => {
-    if (!isEmulatorAvailable || !testEnv) {
-      t.skip('Emulador de Firestore no disponible en este entorno');
-      return;
-    }
-    const uid = 'usr_bob';
-    await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      const adminDb = ctx.firestore();
-      await setDoc(doc(adminDb, 'userSecurity', uid), {
-        uid,
-        usernameLower: 'bob',
-        minSessionEpoch: 2,
-      });
-      await setDoc(doc(adminDb, 'users', uid, 'months', '2026-10'), buildValidMonthPayload(uid));
-    });
-
-    const staleDb = testEnv
-      .authenticatedContext(uid, { provider: 'nita_password', sessionEpoch: 1 })
-      .firestore();
-    await assertFails(getDoc(doc(staleDb, 'users', uid, 'months', '2026-10')));
-    await assertFails(getDocs(collection(staleDb, 'users', uid, 'months')));
-    await assertFails(setDoc(doc(staleDb, 'users', uid, 'months', '2026-11'), buildValidMonthPayload(uid, '2026-11', 2026, 10)));
-
-    const freshDb = testEnv
-      .authenticatedContext(uid, { provider: 'nita_password', sessionEpoch: 2 })
-      .firestore();
-    await assertSucceeds(getDoc(doc(freshDb, 'users', uid, 'months', '2026-10')));
-    await assertSucceeds(setDoc(doc(freshDb, 'users', uid, 'months', '2026-11'), buildValidMonthPayload(uid, '2026-11', 2026, 10)));
-  });
-
-  test('28. Aislamiento cruzado entre usr_* y Google y bloqueo de listado global /users -> DENEGADO', async (t) => {
+  test('25. Aislamiento cruzado entre cuenta Email/Password y cuenta Google + bloqueo de listado global /users -> DENEGADO', async (t) => {
     if (!isEmulatorAvailable || !testEnv) {
       t.skip('Emulador de Firestore no disponible en este entorno');
       return;
     }
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const adminDb = ctx.firestore();
-      await setDoc(doc(adminDb, 'userSecurity', 'usr_alice'), {
-        uid: 'usr_alice',
-        usernameLower: 'alice',
-        minSessionEpoch: 1,
-      });
-      await setDoc(doc(adminDb, 'userSecurity', 'usr_bob'), {
-        uid: 'usr_bob',
-        usernameLower: 'bob',
-        minSessionEpoch: 1,
-      });
-      await setDoc(doc(adminDb, 'users', 'usr_bob', 'months', '2026-10'), buildValidMonthPayload('usr_bob'));
+      await setDoc(doc(adminDb, 'users', 'pwd_alice', 'months', '2026-10'), buildValidMonthPayload('pwd_alice'));
+      await setDoc(doc(adminDb, 'users', 'pwd_bob', 'months', '2026-10'), buildValidMonthPayload('pwd_bob'));
       await setDoc(doc(adminDb, 'users', 'google_user_1', 'months', '2026-10'), buildValidMonthPayload('google_user_1'));
     });
 
     const aliceDb = testEnv
-      .authenticatedContext('usr_alice', { provider: 'nita_password', sessionEpoch: 1 })
+      .authenticatedContext('pwd_alice', { firebase: { sign_in_provider: 'password' } })
       .firestore();
-    await assertFails(getDoc(doc(aliceDb, 'users', 'usr_bob', 'months', '2026-10')));
-    await assertFails(getDocs(collection(aliceDb, 'users', 'usr_bob', 'months')));
+    await assertFails(getDoc(doc(aliceDb, 'users', 'pwd_bob', 'months', '2026-10')));
+    await assertFails(getDocs(collection(aliceDb, 'users', 'pwd_bob', 'months')));
     await assertFails(getDoc(doc(aliceDb, 'users', 'google_user_1', 'months', '2026-10')));
     await assertFails(getDocs(collection(aliceDb, 'users')));
 
     const googleDb = testEnv.authenticatedContext('google_user_1').firestore();
-    await assertFails(getDoc(doc(googleDb, 'users', 'usr_alice')));
+    await assertFails(getDoc(doc(googleDb, 'users', 'pwd_alice')));
     await assertFails(getDocs(collection(googleDb, 'users')));
   });
 
@@ -786,7 +705,7 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
   // ETAPA B-2.2D — Ampliación de cobertura de Firestore Rules (SOLO TESTS)
   // =========================================================================
 
-  type AccountKind = 'google' | 'usr_';
+  type AccountKind = 'google' | 'password';
   type WriteOperationKind = 'create' | 'update';
   type DiagnosticListTarget = 'categories' | 'fixedExpenses' | 'variableExpenses';
   type RuleOutcomeClassification =
@@ -920,17 +839,8 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
     accountType: AccountKind,
     uid: string
   ) {
-    if (accountType === 'usr_') {
-      await env.withSecurityRulesDisabled(async (ctx) => {
-        await setDoc(doc(ctx.firestore(), 'userSecurity', uid), {
-          uid,
-          usernameLower: uid.replace(/^usr_/, ''),
-          minSessionEpoch: 1,
-          createdAt: '2026-01-01T00:00:00.000Z',
-          updatedAt: '2026-01-01T00:00:00.000Z',
-        });
-      });
-      return env.authenticatedContext(uid, { provider: 'nita_password', sessionEpoch: 1 }).firestore();
+    if (accountType === 'password') {
+      return env.authenticatedContext(uid, { firebase: { sign_in_provider: 'password' } }).firestore();
     }
     return env.authenticatedContext(uid).firestore();
   }
@@ -1095,7 +1005,7 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
 
     const accounts: Array<{ accountType: AccountKind; prefix: string }> = [
       { accountType: 'google', prefix: 'google' },
-      { accountType: 'usr_', prefix: 'usr' },
+      { accountType: 'password', prefix: 'pwd' },
     ];
 
     const operations: WriteOperationKind[] = ['create', 'update'];
@@ -1143,7 +1053,7 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
     ];
     const accounts: Array<{ accountType: AccountKind; prefix: string }> = [
       { accountType: 'google', prefix: 'google' },
-      { accountType: 'usr_', prefix: 'usr' },
+      { accountType: 'password', prefix: 'pwd' },
     ];
     const operations: WriteOperationKind[] = ['create', 'update'];
 
@@ -1229,8 +1139,8 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
         t.skip('Emulador de Firestore no disponible en este entorno');
         return;
       }
-      const uid = 'usr_sec_ctrl_b22d1';
-      const db = await setupAuthenticatedMonthContext(testEnv, 'usr_', uid);
+      const uid = 'pwd_sec_ctrl_b22d1';
+      const db = await setupAuthenticatedMonthContext(testEnv, 'password', uid);
 
       const cases: Array<{ monthKey: string; monthIdx: number; patch: Record<string, unknown> }> = [
         { monthKey: '2026-01', monthIdx: 0, patch: { createdAt: null } },
@@ -1270,8 +1180,8 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
         t.skip('Emulador de Firestore no disponible en este entorno');
         return;
       }
-      const uid = 'usr_limits_ctrl_b22d1';
-      const db = await setupAuthenticatedMonthContext(testEnv, 'usr_', uid);
+      const uid = 'pwd_limits_ctrl_b22d1';
+      const db = await setupAuthenticatedMonthContext(testEnv, 'password', uid);
 
       await assertMonthDocAbsentBeforeCreate(testEnv, uid, '2026-06');
       const overCat = buildDiagnosticMonthPayload(uid, '2026-06', 2026, 5, {
@@ -1410,6 +1320,131 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
           }).catch((e) => e)
         );
         assert.equal(badRes.classification, 'SECURITY_VALIDATION_DENIED', badRes.fullError ?? undefined);
+      }
+    });
+
+    test('37. Con categorías cargadas (12 ítems), los elementos inválidos en fixedExpenses, variableExpenses y extraIncomes siguen rechazándose', async (t) => {
+      if (!isEmulatorAvailable || !testEnv) {
+        t.skip('Emulador de Firestore no disponible en este entorno');
+        return;
+      }
+      const uid = 'google_multi_list_guard';
+      const db = await setupAuthenticatedMonthContext(testEnv, 'google', uid);
+      const baseCategories = buildDiagnosticCategories(12);
+
+      const baseFixed = buildDiagnosticFixedExpenses(12);
+      const badFixed = [...baseFixed];
+      badFixed[5] = { ...badFixed[5], amount: -100 };
+      const fixedRes = classifyRuleError(
+        await setDoc(doc(db, 'users', uid, 'months', '2026-07'), {
+          ...buildValidMonthPayload(uid, '2026-07', 2026, 6),
+          categories: baseCategories,
+          fixedExpenses: badFixed,
+        }).catch((e) => e)
+      );
+      assert.equal(fixedRes.classification, 'SECURITY_VALIDATION_DENIED', fixedRes.fullError ?? undefined);
+
+      const baseVars = buildDiagnosticVariableExpenses(12).map((v): Record<string, unknown> => ({
+        ...v,
+        date: String(v.date).replace('2026-10-', '2026-08-'),
+      }));
+      const badVars = [...baseVars];
+      badVars[6] = { ...badVars[6], amount: -50 };
+      const varRes = classifyRuleError(
+        await setDoc(doc(db, 'users', uid, 'months', '2026-08'), {
+          ...buildValidMonthPayload(uid, '2026-08', 2026, 7),
+          categories: baseCategories,
+          fixedExpenses: baseFixed,
+          variableExpenses: badVars,
+        }).catch((e) => e)
+      );
+      assert.equal(varRes.classification, 'SECURITY_VALIDATION_DENIED', varRes.fullError ?? undefined);
+
+      const badExtras = Array.from({ length: 12 }, (_, idx) => ({
+        id: `ei_multi_${idx}`,
+        date: `2026-09-${String((idx % 28) + 1).padStart(2, '0')}`,
+        description: '',
+        amount: idx === 10 ? -25 : 1000,
+        category: 'extra_sale',
+      }));
+      const extraRes = classifyRuleError(
+        await setDoc(doc(db, 'users', uid, 'months', '2026-09'), {
+          ...buildValidMonthPayload(uid, '2026-09', 2026, 8),
+          categories: baseCategories,
+          fixedExpenses: baseFixed,
+          extraIncomes: badExtras,
+        }).catch((e) => e)
+      );
+      assert.equal(extraRes.classification, 'SECURITY_VALIDATION_DENIED', extraRes.fullError ?? undefined);
+    });
+
+    test('38. jarAdjustments valida claves permitidas (1..5 y 101..105) y valores estrictamente numéricos', async (t) => {
+      if (!isEmulatorAvailable || !testEnv) {
+        t.skip('Emulador de Firestore no disponible en este entorno');
+        return;
+      }
+      const uid = 'google_jar_adj_guard';
+      const db = await setupAuthenticatedMonthContext(testEnv, 'google', uid);
+
+      const validRes = classifyRuleError(
+        await setDoc(doc(db, 'users', uid, 'months', '2026-10'), {
+          ...buildValidMonthPayload(uid, '2026-10', 2026, 9),
+          jarAdjustments: { 1: -500, 2: 250.5, 102: -1200 },
+        }).catch((e) => e)
+      );
+      assert.equal(validRes.fullError, null, `jarAdjustments válidos deben permitirse: ${validRes.fullError}`);
+
+      for (const badAdj of [
+        { 1: 'no_es_numero' },
+        { 2: true },
+        { 3: null },
+        { 999: 100 },
+        { evilKey: 100 },
+      ]) {
+        const res = classifyRuleError(
+          await setDoc(doc(db, 'users', uid, 'months', '2026-11'), {
+            ...buildValidMonthPayload(uid, '2026-11', 2026, 10),
+            jarAdjustments: badAdj,
+          }).catch((e) => e)
+        );
+        assert.equal(res.classification, 'SECURITY_VALIDATION_DENIED', res.fullError ?? undefined);
+      }
+    });
+
+    test('39. Marcas de tiempo arbitrarias (10-50 caracteres no ISO-8601) se rechazan en perfil, categorías y meses', async (t) => {
+      if (!isEmulatorAvailable || !testEnv) {
+        t.skip('Emulador de Firestore no disponible en este entorno');
+        return;
+      }
+      const uid = 'google_ts_guard';
+      const db = await setupAuthenticatedMonthContext(testEnv, 'google', uid);
+
+      for (const badTs of ['not-a-valid-iso-timestamp', '2026-13-45T99:99:99Z', '1234567890_garbage']) {
+        const uRes = classifyRuleError(
+          await setDoc(doc(db, 'users', uid), {
+            uid,
+            currency: 'ARS',
+            updatedAt: badTs,
+          }).catch((e) => e)
+        );
+        assert.equal(uRes.classification, 'SECURITY_VALIDATION_DENIED', uRes.fullError ?? undefined);
+
+        const cRes = classifyRuleError(
+          await setDoc(doc(db, 'users', uid, 'categories', 'global'), {
+            userId: uid,
+            categories: [],
+            updatedAt: badTs,
+          }).catch((e) => e)
+        );
+        assert.equal(cRes.classification, 'SECURITY_VALIDATION_DENIED', cRes.fullError ?? undefined);
+
+        const mRes = classifyRuleError(
+          await setDoc(doc(db, 'users', uid, 'months', '2026-10'), {
+            ...buildValidMonthPayload(uid, '2026-10', 2026, 9),
+            updatedAt: badTs,
+          }).catch((e) => e)
+        );
+        assert.equal(mRes.classification, 'SECURITY_VALIDATION_DENIED', mRes.fullError ?? undefined);
       }
     });
   });

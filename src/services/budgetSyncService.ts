@@ -820,6 +820,7 @@ export function processRemoteMonthsSnapshot(
  * Used for instant on-demand and foreground multi-device synchronization.
  */
 export async function fetchMonthsFromFirestore(userId: string): Promise<Record<string, MonthData>> {
+  verifyUserAuthorization(userId);
   const monthsColRef = collection(db, 'users', userId, 'months');
   const remoteMonths: Record<string, MonthData> = {};
   try {
@@ -1265,19 +1266,19 @@ export function withTimeout<T>(promise: Promise<T>, timeoutMs = 25000): Promise<
 }
 
 /**
- * Valida la autorización de escritura para el recurso de un usuario en Firestore.
- * Tanto las cuentas Google como las cuentas propias NITA (`usr_*`) operan con sesión
- * real de Firebase Authentication (`auth.currentUser`), por lo que se exige sesión activa coincidente.
+ * Valida la autorización de lectura y escritura para el recurso de un usuario en Firestore.
+ * Todas las cuentas operan con sesión activa de Firebase Authentication (`auth.currentUser`),
+ * por lo que se exige sesión activa cuyo `uid` coincida exactamente con el recurso solicitado.
  */
 export function verifyUserAuthorization(userId: string): void {
   if (!userId || typeof userId !== 'string' || userId.trim() === '') {
-    throw new Error(`Escritura no autorizada en Firestore: identificador de usuario inválido (${userId})`);
+    throw new Error(`Operación no autorizada en Firestore: identificador de usuario inválido (${userId})`);
   }
   if (!auth.currentUser) {
-    throw new Error(`Escritura no autorizada en Firestore: no hay sesión activa de Firebase Authentication para el recurso (${userId})`);
+    throw new Error(`Operación no autorizada en Firestore: no hay sesión activa de Firebase Authentication para el recurso (${userId})`);
   }
   if (auth.currentUser.uid !== userId) {
-    throw new Error(`Escritura no autorizada en Firestore: la sesión de Firebase (${auth.currentUser.uid}) no coincide con el recurso (${userId})`);
+    throw new Error(`Operación no autorizada en Firestore: la sesión de Firebase (${auth.currentUser.uid}) no coincide con el recurso (${userId})`);
   }
 }
 

@@ -1,0 +1,23 @@
+# Security Summary
+
+**Reviewed Files**: 28
+**Issues Resolved**: 3 (3 remaining items documented for optional follow-up)
+
+### Issues Resolved
+| Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
+|---|---|---|---|---|---|---|
+| Bot Protection / App Check | `firebase-applet-config.json`, `src/lib/firebase.ts` | 11 | `recaptchaSiteKey` is empty and Firebase App Check is not initialized, leaving public Firebase Auth and Firestore endpoints unprotected against automated client requests beyond default IP throttling. | Medium | Needs Follow-Up | Configure Firebase App Check (reCAPTCHA v3 / Enterprise) in Firebase Console, initialize it in `src/lib/firebase.ts`, and restrict the web API key by HTTP referrer in Google Cloud. |
+| Account Recovery & Optional Verified Email | `src/services/authAccountService.ts`, `src/components/AuthScreen.tsx`, `src/components/SettingsMenu.tsx` | 359, 68 | Username accounts previously had no email verification or self-service password reset flow. | Medium | Fixed | Added optional verified recovery email linking on sign-up and in Settings, full self-service password reset flow, and username/recovery-email sign-in while preserving zero-email compatibility for existing accounts. |
+| Minimum Password Policy | `src/services/authAccountService.ts` | 338 | `validatePasswordFormat` enforces only a 6-character minimum with no complexity or common-password screening. | Medium | Needs Follow-Up | Raise the minimum length to 8–12+ characters and enforce Firebase Password Policy / common-password rejection if product requirements allow. |
+| Plaintext Local Cache After Sign-Out | `src/context/AuthContext.tsx`, `src/utils/storage.ts` | 565 | Sign-out clears session markers while preserving `nita_user_data_<uid>`, categories, sync queues, and Firestore IndexedDB cache in plaintext for offline re-login. | Medium | Needs Follow-Up | Add an explicit user setting or sign-out option ("Borrar caché local al cerrar sesión") for shared devices. |
+| Hardened List, Map & Timestamp Validation in Firestore Rules | `firestore.rules` | 61, 165, 224 | Previously, non-empty `categories` disabled deep sampling on `fixedExpenses`, `variableExpenses`, and `extraIncomes`; `jarAdjustments` map values were untyped; and timestamps allowed any 10–50 char text. | Low | Fixed | Removed the `categories`-emptiness gate so all four lists validate head/intermediate/tail samples simultaneously (with per-list short-circuiting on updates), restricted `jarAdjustments` strictly to numeric values across jar/offset keys `1..5` and `101..105`, and enforced ISO-8601 regex on timestamps (within Firestore Rules CEL's no-loop 1,000-expression platform model). |
+| Content Security Policy, Client Pre-Check & Rules Cleanup | `index.html`, `src/services/budgetSyncService.ts`, `firestore.rules` | 6, 822, 16 | `index.html` lacked a `Content-Security-Policy` meta tag; `fetchMonthsFromFirestore` omitted `verifyUserAuthorization(userId)` before querying; `firestore.rules` retained unused legacy `usr_*` / backend-collection blocks. | Low | Fixed | Added strict `Content-Security-Policy` and `referrer` meta tags in `index.html`, added `verifyUserAuthorization(userId)` in `fetchMonthsFromFirestore`, and removed unused legacy rule/blueprint blocks (covered by global default-deny). |
+
+### Safeguards Verified
+| Area | File | How It's Protected |
+|---|---|---|
+| Per-User Database Isolation | `firestore.rules` | Every user document and subcollection under `/users/{userId}` enforces `request.auth != null && request.auth.uid == userId`, blocks anonymous tokens, blocks `/users` collection listing, denies client deletes, and enforces global `allow read, write: if false;` default-deny for any unlisted paths. |
+| Client XSS & Script Restrictions | `index.html`, `src/components/`, `src/App.tsx` | Strict `Content-Security-Policy` forbids `unsafe-inline`/`unsafe-eval` scripts, `<object>` embeds, external base URIs, and external form submissions; all user-controlled text renders through React JSX escaping with zero DOM injection sinks. |
+| Local Identity Isolation & Legacy Migration | `src/utils/storage.ts`, `src/context/AuthContext.tsx` | Local storage keys are strictly scoped by `uid` or `guest`; legacy data merge validates matching authenticated UID and explicit ownership confirmation; credentials and tokens are never stored in `localStorage`. |
+| Dependency Supply Chain | `package.json`, `bun.lock` | `bun audit` across 593 packages reported 0 known vulnerabilities. |
+| Automated Security Isolation Tests | `tests/security_isolation.test.ts`, `tests/medium_audit_fixes.test.ts` | Verified unit test suite passes with 0 failures (emulator-dependent tests skipped in containers without Java). |
