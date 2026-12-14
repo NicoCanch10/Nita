@@ -186,6 +186,20 @@ export function mapAuthBackendError(err: unknown, operation: AuthOperation): Aut
     );
   }
 
+  // 2. Verificación anti-bots / Firebase App Check / reCAPTCHA
+  if (
+    rawCode.startsWith('appcheck/') ||
+    rawCode.includes('captcha') ||
+    rawCode.includes('recaptcha') ||
+    loweredMessage.includes('app check') ||
+    loweredMessage.includes('recaptcha')
+  ) {
+    return new AuthFlowError(
+      'No pudimos completar la verificación de seguridad del navegador. Actualiza la página, comprueba que la conexión no esté bloqueando reCAPTCHA e intenta nuevamente. Si el problema continúa, contacta al soporte de NITA.',
+      { code: rawCode || 'auth/captcha-check-failed' }
+    );
+  }
+
   // 2. Proveedor Email/Password no habilitado en Firebase Console
   if (rawCode === 'auth/operation-not-allowed') {
     return new AuthFlowError(

@@ -1,4 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
+import { initializeAppCheck, ReCaptchaV3Provider, ReCaptchaEnterpriseProvider, type AppCheck } from 'firebase/app-check';
 import { 
   getAuth, 
   GoogleAuthProvider,
@@ -57,6 +58,35 @@ const effectiveFirebaseConfig =
 
 // Initialize Firebase App
 const app = getApps().length === 0 ? initializeApp(effectiveFirebaseConfig) : getApp();
+
+// Initialize Firebase App Check before Auth and Firestore are used.
+// App Check stays disabled in emulator mode and when no public site key is configured.
+const recaptchaSiteKey =
+  viteEnv?.VITE_RECAPTCHA_SITE_KEY?.trim() ||
+  (firebaseConfig as typeof firebaseConfig & { recaptchaSiteKey?: string }).recaptchaSiteKey?.trim() ||
+  '';
+const recaptchaProviderName = viteEnv?.VITE_RECAPTCHA_PROVIDER?.trim().toLowerCase();
+
+export const appCheck: AppCheck | null = (() => {
+  if (typeof window === 'undefined' || useEmulatorsEnv || !recaptchaSiteKey) {
+    return null;
+  }
+
+  try {
+    const provider = recaptchaProviderName === 'enterprise'
+      ? new ReCaptchaEnterpriseProvider(recaptchaSiteKey)
+      : new ReCaptchaV3Provider(recaptchaSiteKey);
+
+    return initializeAppCheck(app, {
+      provider,
+      isTokenAutoRefreshEnabled: true,
+    });
+  } catch (error) {
+    // App Check must not prevent the app from starting; enforcement is enabled separately in Firebase.
+    console.error('[Firebase App Check] No se pudo inicializar la protección anti-bots.', error);
+    return null;
+  }
+})();
 
 // Initialize single Firebase Auth instance
 export const auth = getAuth(app);
