@@ -887,3 +887,26 @@ describe('NITA — Validación, Higiene Local y Auth Email/Password Nativo', () 
     assert.equal(upgraded.uid, 'uid_signed_1');
   });
 });
+
+
+describe('NITA — Mensajes claros para fallos de App Check y reCAPTCHA', () => {
+  test('traduce errores de Firebase App Check a un mensaje seguro en español', () => {
+    for (const code of ['appCheck/recaptcha-error', 'appCheck/throttled', 'appCheck/initialization-error']) {
+      const mapped = mapAuthBackendError({ code }, 'signin');
+      assert.match(mapped.message, /verificación de seguridad del navegador/i);
+      assert.doesNotMatch(mapped.message, /token|stack|firestore|secret/i);
+    }
+  });
+
+  test('traduce errores de reCAPTCHA de Authentication a un mensaje seguro en español', () => {
+    for (const code of ['auth/captcha-check-failed', 'auth/missing-recaptcha-token', 'auth/invalid-recaptcha-token']) {
+      const mapped = mapAuthBackendError({ code }, 'register');
+      assert.match(mapped.message, /verificación de seguridad del navegador/i);
+    }
+  });
+
+  test('no confunde errores de credenciales con fallos anti-bots', () => {
+    const mapped = mapAuthBackendError({ code: 'auth/invalid-credential' }, 'signin');
+    assert.equal(mapped.message, 'Usuario o contraseña incorrectos.');
+  });
+});
