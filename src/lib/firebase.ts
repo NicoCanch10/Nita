@@ -24,6 +24,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { clearSyncSessionValidationState } from './syncSessionGate';
+import { initFirebaseAppCheck, resolveRecaptchaSiteKey } from './appCheck';
 
 // Configure Firestore SDK log level to 'silent' to silence internal IndexedDB lease jitter and sub-millisecond clock drift warnings
 setLogLevel('silent');
@@ -57,6 +58,20 @@ const effectiveFirebaseConfig =
 
 // Initialize Firebase App
 const app = getApps().length === 0 ? initializeApp(effectiveFirebaseConfig) : getApp();
+
+// Initialize Firebase App Check (reCAPTCHA v3 / Enterprise) before Auth & Firestore when configured
+const recaptchaSiteKey = resolveRecaptchaSiteKey(
+  viteEnv?.VITE_RECAPTCHA_SITE_KEY,
+  effectiveFirebaseConfig.recaptchaSiteKey
+);
+
+export const appCheck = initFirebaseAppCheck({
+  app,
+  siteKey: recaptchaSiteKey,
+  providerType: viteEnv?.VITE_RECAPTCHA_PROVIDER,
+  debugToken: viteEnv?.VITE_APPCHECK_DEBUG_TOKEN,
+  isEmulator: useEmulatorsEnv,
+});
 
 // Initialize single Firebase Auth instance
 export const auth = getAuth(app);

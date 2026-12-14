@@ -29,6 +29,7 @@ import {
   setSyncSessionValidationState,
 } from '../lib/syncSessionGate';
 import { loadSelectedLanguage } from '../utils/languages';
+import { getAuthMessages } from '../utils/authMessages';
 
 export const NITA_AUTH_CHOICE_KEY = 'nita_auth_choice';
 export const NITA_CACHED_USER_KEY = 'nita_cached_user';
@@ -317,11 +318,13 @@ function resolveDegradedOfflineFromFallback(
   fbUser: AuthUserLike,
   cachedTokenResult: AuthTokenResultLike | null | undefined,
   persistedSession: CachedUserData | null,
-  category: Exclude<AuthSessionErrorCategory, 'valid_online' | 'revoked_or_invalid'>
+  category: Exclude<AuthSessionErrorCategory, 'valid_online' | 'revoked_or_invalid'>,
+  language?: string
 ): AuthSessionEvaluationResult {
+  const msg = getAuthMessages(language);
   const reauthMessage =
     category === 'reauth_required'
-      ? 'Por tu seguridad, esta acción requiere que confirmes tu identidad recientemente. Tus datos locales se mantienen a salvo.'
+      ? msg.sessionReauthRequiredDegraded
       : undefined;
 
   // Si hay claims cacheados poblados y completos, conservar contexto local SIN activar online.
@@ -380,8 +383,10 @@ function resolveDegradedOfflineFromFallback(
 export async function evaluateAuthUserSession(
   fbUser: AuthUserLike,
   isOnlineNow: boolean,
-  persistedSession: CachedUserData | null
+  persistedSession: CachedUserData | null,
+  language?: string
 ): Promise<AuthSessionEvaluationResult> {
+  const msg = getAuthMessages(language);
   if (isOnlineNow) {
     try {
       const tokenResult = await fbUser.getIdTokenResult(true);
@@ -391,7 +396,8 @@ export async function evaluateAuthUserSession(
           fbUser,
           null,
           persistedSession,
-          'unexpected_auth_error'
+          'unexpected_auth_error',
+          language
         );
       }
 
@@ -408,7 +414,7 @@ export async function evaluateAuthUserSession(
           isOfflineSession: false,
           shouldPersistMetadata: false,
           shouldClearSession: true,
-          errorMessage: 'Tu sesión no contiene los permisos requeridos. Por favor, inicia sesión nuevamente.',
+          errorMessage: msg.sessionMissingPermissions,
         };
       }
 
@@ -433,8 +439,7 @@ export async function evaluateAuthUserSession(
           isOfflineSession: false,
           shouldPersistMetadata: false,
           shouldClearSession: true,
-          errorMessage:
-            'Tu sesión expiró o fue revocada (por ejemplo, tras un cambio de contraseña). Por favor, vuelve a iniciar sesión.',
+          errorMessage: msg.sessionExpiredOrRevoked,
         };
       }
 
@@ -459,8 +464,7 @@ export async function evaluateAuthUserSession(
             isOfflineSession: false,
             shouldPersistMetadata: false,
             shouldClearSession: true,
-            errorMessage:
-              'Tu sesión expiró o fue revocada (por ejemplo, tras un cambio de contraseña). Por favor, vuelve a iniciar sesión.',
+            errorMessage: msg.sessionExpiredOrRevoked,
           };
         }
         cachedTokenResult = null;
@@ -470,7 +474,8 @@ export async function evaluateAuthUserSession(
         fbUser,
         cachedTokenResult,
         persistedSession,
-        errorCategory
+        errorCategory,
+        language
       );
     }
   }
@@ -485,7 +490,8 @@ export async function evaluateAuthUserSession(
       fbUser,
       cachedTokenResult,
       persistedSession,
-      category
+      category,
+      language
     );
   } catch (cacheErr) {
     if (isSessionRevokedError(cacheErr)) {
@@ -498,8 +504,7 @@ export async function evaluateAuthUserSession(
         isOfflineSession: false,
         shouldPersistMetadata: false,
         shouldClearSession: true,
-        errorMessage:
-          'Tu sesión expiró o fue revocada (por ejemplo, tras un cambio de contraseña). Por favor, vuelve a iniciar sesión.',
+        errorMessage: msg.sessionExpiredOrRevoked,
       };
     }
 
@@ -507,31 +512,33 @@ export async function evaluateAuthUserSession(
       fbUser,
       null,
       persistedSession,
-      'missing_cached_credentials'
+      'missing_cached_credentials',
+      language
     );
   }
 }
 
-function formatGoogleAuthError(err: unknown): string {
+export function formatGoogleAuthError(err: unknown, language?: string): string {
+  const msg = getAuthMessages(language);
   const code = (err as { code?: string })?.code || '';
-  const message = err instanceof Error ? err.message : String(err);
+  const message = err instanceof Error ? err.message : err ? String(err) : '';
 
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-    return 'Se canceló el inicio de sesión con Google.';
+    return msg.googleCancelled;
   }
   if (code === 'auth/popup-blocked') {
-    return 'El navegador bloqueó la ventana emergente de Google. Permite las ventanas emergentes e intenta nuevamente.';
+    return msg.googlePopupBlocked;
   }
   if (code === 'auth/network-request-failed') {
-    return 'Error de conexión al intentar acceder con Google. Verifica tu internet e intenta nuevamente.';
+    return msg.googleNetworkFailed;
   }
   if (code === 'auth/unauthorized-domain') {
-    return 'Este dominio no está autorizado para iniciar sesión con Google en Firebase Auth.';
+    return msg.googleUnauthorizedDomain;
   }
   if (code === 'auth/operation-not-allowed') {
-    return 'El proveedor de Google no está habilitado en la configuración de Firebase Authentication.';
+    return msg.googleNotEnabled;
   }
-  return message || 'No se pudo iniciar sesión con Google.';
+  return message || msg.googleGenericFailed;
 }
 
 async function ensureUserProfileDoc(userData: CachedUserData): Promise<void> {
@@ -622,7 +629,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       lastTokenRefreshCheckRef.current = Date.now();
     }
 
-    const evaluation = await evaluateAuthUserSession(fbUser, onlineNow, getActiveSession());
+    const activeLang = loadSelectedLanguage(
+      authChoiceRef.current === 'offline' ? undefined : fbUser.uid,
+      authChoiceRef.current === 'offline'
+    );
+    const evaluation = await evaluateAuthUserSession(fbUser, onlineNow, getActiveSession(), activeLang);
 
     if (evaluation.shouldClearSession) {
       await clearActiveSessionState(evaluation.errorMessage);
@@ -782,7 +793,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         void offlineFallback;
       }
 
-      const evaluation = await evaluateAuthUserSession(fbUser, onlineNow, getActiveSession());
+      const activeLang = loadSelectedLanguage(fbUser.uid, false);
+      const evaluation = await evaluateAuthUserSession(fbUser, onlineNow, getActiveSession(), activeLang);
       if (!isMounted || seq !== authEventSeqRef.current) return;
 
       if (evaluation.shouldClearSession) {
@@ -892,8 +904,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signInWithGoogle = async () => {
     setAuthError(null);
+    const activeLang = loadSelectedLanguage(isGuestMode ? undefined : user?.uid, isGuestMode);
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      const msg = 'No hay conexión a internet. Conéctate para iniciar sesión con Google o usa "Ingresar sin cuenta".';
+      const msg = getAuthMessages(activeLang).offlineGoogleSignIn;
       setAuthError(msg);
       throw new Error(msg);
     }
@@ -920,7 +933,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       void ensureUserProfileDoc(userData);
     } catch (err: unknown) {
-      const msg = formatGoogleAuthError(err);
+      const msg = formatGoogleAuthError(err, activeLang);
       setAuthError(msg);
       throw new Error(msg);
     }
@@ -931,7 +944,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const userData = await registerUserAccount(username, password, {
         recoveryEmail,
-        languageCode: loadSelectedLanguage(),
+        languageCode: loadSelectedLanguage(isGuestMode ? undefined : user?.uid, isGuestMode),
       });
       const synth = synthesizeUser(userData, false);
       const activeOnline = Boolean(auth.currentUser && auth.currentUser.uid === userData.uid);
@@ -953,7 +966,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signInWithUsername = async (usernameOrEmail: string, password: string) => {
     setAuthError(null);
     try {
-      const userData = await signInUserAccount(usernameOrEmail, password);
+      const userData = await signInUserAccount(usernameOrEmail, password, {
+        languageCode: loadSelectedLanguage(isGuestMode ? undefined : user?.uid, isGuestMode),
+      });
       const synth = synthesizeUser(userData, false);
       const activeOnline = Boolean(auth.currentUser && auth.currentUser.uid === userData.uid);
       setSyncSessionValidationState(userData.uid, activeOnline);
@@ -974,25 +989,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const requestPasswordReset = async (identifier: string) => {
     setAuthError(null);
     return requestAuthPasswordReset(identifier, {
-      languageCode: loadSelectedLanguage(),
+      languageCode: loadSelectedLanguage(isGuestMode ? undefined : user?.uid, isGuestMode),
     });
   };
 
   const verifyResetActionCode = async (oobCode: string) => {
     setAuthError(null);
-    return verifyPasswordResetActionCode(oobCode);
+    return verifyPasswordResetActionCode(oobCode, {
+      languageCode: loadSelectedLanguage(isGuestMode ? undefined : user?.uid, isGuestMode),
+    });
   };
 
   const confirmResetPassword = async (oobCode: string, newPassword: string) => {
     setAuthError(null);
-    await confirmPasswordResetWithCode(oobCode, newPassword);
+    await confirmPasswordResetWithCode(oobCode, newPassword, {
+      languageCode: loadSelectedLanguage(isGuestMode ? undefined : user?.uid, isGuestMode),
+    });
   };
 
   const linkRecoveryEmail = async (currentPassword: string, recoveryEmail: string) => {
     setAuthError(null);
     try {
       return await linkAuthRecoveryEmail(currentPassword, recoveryEmail, {
-        languageCode: loadSelectedLanguage(user?.uid, isGuestMode),
+        languageCode: loadSelectedLanguage(isGuestMode ? undefined : user?.uid, isGuestMode),
       });
     } catch (err: unknown) {
       if (isSessionRevokedError(err)) {
@@ -1007,7 +1026,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthError(null);
     try {
       await resendRecoveryVerificationEmail({
-        languageCode: loadSelectedLanguage(user?.uid, isGuestMode),
+        languageCode: loadSelectedLanguage(isGuestMode ? undefined : user?.uid, isGuestMode),
       });
     } catch (err: unknown) {
       if (isSessionRevokedError(err)) {
@@ -1038,7 +1057,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const changePassword = async (currentPassword: string, newPassword: string) => {
     setAuthError(null);
     try {
-      const result = await changeUserPassword(currentPassword, newPassword);
+      const result = await changeUserPassword(currentPassword, newPassword, {
+        languageCode: loadSelectedLanguage(isGuestMode ? undefined : user?.uid, isGuestMode),
+      });
       const latestSession = getActiveSession();
       if (latestSession && latestSession.uid === result.uid) {
         const updatedUser = synthesizeUser(latestSession, false);

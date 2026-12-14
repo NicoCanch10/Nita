@@ -220,17 +220,23 @@ export function toSafeNonNegativeNumber(value: unknown): number {
   return Number.isFinite(num) && num >= 0 ? num : 0;
 }
 
+export const MAX_SYNCED_CATEGORIES = 100;
+
+const ALLOWED_JAR_ADJUSTMENT_KEYS = new Set(['1', '2', '3', '4', '5', '101', '102', '103', '104', '105']);
+const ISO_TIMESTAMP_REGEX =
+  /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,9})?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)?)?$/;
+const MONTH_KEY_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
+
 export function sanitizeJarAdjustments(adj: unknown): Record<number, number> {
   const result: Record<number, number> = {};
   if (!adj || typeof adj !== 'object' || Array.isArray(adj)) return result;
-  let count = 0;
   for (const [key, val] of Object.entries(adj as Record<string, unknown>)) {
-    if (count >= 100) break;
+    const trimmedKey = key.trim();
+    if (!ALLOWED_JAR_ADJUSTMENT_KEYS.has(trimmedKey)) continue;
+    const numKey = Number(trimmedKey);
     const numVal = Number(val);
-    const numKey = Number(key);
-    if (Number.isFinite(numKey) && Number.isFinite(numVal)) {
+    if (Number.isInteger(numKey) && Number.isFinite(numVal)) {
       result[numKey] = numVal;
-      count++;
     }
   }
   return result;
@@ -240,6 +246,7 @@ export function sanitizeMonthTimestamp(ts: unknown): string | undefined {
   if (typeof ts !== 'string') return undefined;
   const trimmed = ts.trim();
   if (trimmed.length < 10 || trimmed.length > 50) return undefined;
+  if (!ISO_TIMESTAMP_REGEX.test(trimmed)) return undefined;
   return trimmed;
 }
 
@@ -259,16 +266,34 @@ export function cleanJarAdjustmentLog(
   if (!log || typeof log !== 'object' || Array.isArray(log)) return null;
   const raw = log as Record<string, unknown>;
   const diffNum = Number(raw.diff);
+
+  let cleanDate = sanitizeMonthTimestamp(raw.date);
+  if (!cleanDate && typeof raw.date === 'string' && raw.date.trim()) {
+    const parsedTime = Date.parse(raw.date.trim());
+    if (Number.isFinite(parsedTime)) {
+      const parsedYear = new Date(parsedTime).getUTCFullYear();
+      if (parsedYear >= 1970 && parsedYear <= 2200) {
+        cleanDate = new Date(parsedTime).toISOString();
+      }
+    }
+  }
+  if (!cleanDate) {
+    cleanDate = new Date().toISOString();
+  }
+
   const cleaned: NonNullable<MonthData['lastJarAdjustmentLog']> = {
-    date: typeof raw.date === 'string' && raw.date.trim() ? raw.date.trim().slice(0, 50) : new Date().toISOString(),
+    date: cleanDate,
     exceededJarTitle: typeof raw.exceededJarTitle === 'string' ? raw.exceededJarTitle.slice(0, 100) : '',
     diff: Number.isFinite(diffNum) ? diffNum : 0,
   };
   if (typeof raw.transferredToNextMonth === 'boolean') {
     cleaned.transferredToNextMonth = raw.transferredToNextMonth;
   }
-  if (typeof raw.nextMonthKey === 'string' && raw.nextMonthKey.trim()) {
-    cleaned.nextMonthKey = raw.nextMonthKey.trim().slice(0, 20);
+  if (typeof raw.nextMonthKey === 'string') {
+    const trimmedKey = raw.nextMonthKey.trim();
+    if (MONTH_KEY_REGEX.test(trimmedKey)) {
+      cleaned.nextMonthKey = trimmedKey;
+    }
   }
   return cleaned;
 }
@@ -401,7 +426,7 @@ export function buildMonthFirestorePayload(params: {
     income: toSafeNonNegativeNumber(data.income),
     savingsRate: Math.min(100, toSafeNonNegativeNumber(data.savingsRate)),
     extraDaysPosition: data.extraDaysPosition === 'start' ? 'start' : 'end',
-    categories: sourceCategories.slice(0, 100).map(cleanCategory),
+    categories: sourceCategories.slice(0, MAX_SYNCED_CATEGORIES).map(cleanCategory),
     fixedExpenses: (data.fixedExpenses || []).slice(0, 300).map(cleanFixedExpense),
     variableExpenses: (data.variableExpenses || []).slice(0, 1500).map(cleanVariableExpense),
     extraIncomes: (data.extraIncomes || []).slice(0, 1500).map(cleanExtraIncome),
@@ -1392,7 +1417,7 @@ export async function saveGlobalCategoriesToFirestore(
     const catsRef = doc(db, 'users', userId, 'categories', 'global');
     const payload = cleanForFirestore({
       userId,
-      categories: (categories || []).map(cleanCategory),
+      categories: (categories || []).slice(0, MAX_SYNCED_CATEGORIES).map(cleanCategory),
       updatedAt: new Date().toISOString(),
     });
     await withTimeout(setDoc(catsRef, payload), 25000);
@@ -1465,7 +1490,7 @@ export async function saveExtraIncomeCategoriesToFirestore(
     const catsRef = doc(db, 'users', userId, 'categories', 'extraIncomes');
     const payload = cleanForFirestore({
       userId,
-      categories: (categories || []).map(cleanExtraIncomeCategory),
+      categories: (categories || []).slice(0, MAX_SYNCED_CATEGORIES).map(cleanExtraIncomeCategory),
       updatedAt: new Date().toISOString(),
     });
     await withTimeout(setDoc(catsRef, payload), 25000);

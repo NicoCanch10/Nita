@@ -1678,7 +1678,9 @@ export function mergeMonthData(target?: MonthData | null, source?: MonthData | n
   const pickCreatedAt = (val: unknown): MonthTimestamp | undefined => {
     if (typeof val === 'string') {
       const trimmed = val.trim();
-      return trimmed.length >= 10 && trimmed.length <= 50 ? trimmed : undefined;
+      const isoRegex =
+        /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,9})?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)?)?$/;
+      return trimmed.length >= 10 && trimmed.length <= 50 && isoRegex.test(trimmed) ? trimmed : undefined;
     }
     if (
       val &&
@@ -1817,6 +1819,8 @@ export function buildCopiedMonthFromPrevious(params: {
       isPaid: false,
     })),
     extraIncomes: copiedExtraIncomes,
+    jarAdjustments: undefined,
+    lastJarAdjustmentLog: undefined,
   };
 }
 

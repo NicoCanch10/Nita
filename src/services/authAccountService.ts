@@ -23,6 +23,7 @@ import {
   setSyncSessionValidationState,
 } from '../lib/syncSessionGate';
 import type { CachedUserData } from '../context/AuthContext';
+import { getAuthMessages } from '../utils/authMessages';
 
 export const ACTIVE_SESSION_KEY = 'nita_active_user_session';
 const LEGACY_LOCAL_ACCOUNTS_KEY = 'nita_registered_accounts';
@@ -157,14 +158,19 @@ function applyAuthLanguageCode(targetAuth: Auth, languageCode?: string): void {
 }
 
 /**
- * Mapea errores de Firebase Auth (y códigos heredados de backend) a mensajes claros en español
+ * Mapea errores de Firebase Auth (y códigos heredados de backend) a mensajes claros en el idioma activo
  * sin exponer hashes, salts, tokens ni detalles internos.
  */
-export function mapAuthBackendError(err: unknown, operation: AuthOperation): AuthFlowError {
+export function mapAuthBackendError(
+  err: unknown,
+  operation: AuthOperation,
+  language?: string
+): AuthFlowError {
   if (err instanceof AuthFlowError) {
     return err;
   }
 
+  const msg = getAuthMessages(language);
   const rawCode = normalizeErrorCode((err as { code?: unknown })?.code);
   const shortCode = rawCode.replace(/^functions\//, '');
   const rawMessage = err instanceof Error ? err.message : String(err || '');
@@ -180,34 +186,32 @@ export function mapAuthBackendError(err: unknown, operation: AuthOperation): Aut
     loweredMessage.includes('networkerror') ||
     loweredMessage.includes('offline')
   ) {
-    return new AuthFlowError(
-      'No pudimos conectarnos con el servidor de NITA. Verifica tu conexión a internet e intenta nuevamente.',
-      { code: rawCode || 'auth/network-request-failed', isOfflineOrNetwork: true }
-    );
+    return new AuthFlowError(msg.errNetworkServer, {
+      code: rawCode || 'auth/network-request-failed',
+      isOfflineOrNetwork: true,
+    });
   }
 
   // 2. Proveedor Email/Password no habilitado en Firebase Console
   if (rawCode === 'auth/operation-not-allowed') {
-    return new AuthFlowError(
-      'El inicio de sesión con usuario y contraseña no está habilitado todavía en Firebase Authentication. Activa "Correo electrónico / contraseña" en la consola de Firebase.',
-      { code: rawCode }
-    );
+    return new AuthFlowError(msg.errOperationNotAllowed, { code: rawCode });
   }
 
   // 3. Solicitud de reautenticación reciente
   if (rawCode === 'auth/requires-recent-login') {
-    return new AuthFlowError(
-      'Por tu seguridad, esta acción requiere que confirmes tu identidad recientemente. Vuelve a autenticarte e intenta nuevamente; tus datos locales permanecen intactos.',
-      { code: rawCode, isSessionRevoked: false, requiresReauth: true }
-    );
+    return new AuthFlowError(msg.errRequiresRecentLogin, {
+      code: rawCode,
+      isSessionRevoked: false,
+      requiresReauth: true,
+    });
   }
 
   // 4. Código de recuperación expirado o inválido
   if (rawCode === 'auth/expired-action-code' || rawCode === 'auth/invalid-action-code') {
-    return new AuthFlowError(
-      'El enlace de recuperación venció o ya fue utilizado. Solicita un nuevo correo de recuperación.',
-      { code: rawCode, isSessionRevoked: false }
-    );
+    return new AuthFlowError(msg.errActionCodeExpiredOrInvalid, {
+      code: rawCode,
+      isSessionRevoked: false,
+    });
   }
 
   // 5. Credenciales incorrectas en login, cambio de contraseña o vinculación de correo
@@ -218,12 +222,12 @@ export function mapAuthBackendError(err: unknown, operation: AuthOperation): Aut
     (operation === 'signin' && rawCode === 'auth/user-not-found')
   ) {
     if (operation === 'change_password' || operation === 'link_recovery_email') {
-      return new AuthFlowError('La contraseña actual ingresada es incorrecta.', {
+      return new AuthFlowError(msg.errCurrentPasswordIncorrect, {
         code: rawCode,
         isSessionRevoked: false,
       });
     }
-    return new AuthFlowError('Usuario o contraseña incorrectos.', {
+    return new AuthFlowError(msg.errInvalidCredentials, {
       code: rawCode,
       isSessionRevoked: false,
     });
@@ -237,54 +241,57 @@ export function mapAuthBackendError(err: unknown, operation: AuthOperation): Aut
     rawCode === 'auth/invalid-user-token' ||
     rawCode === 'auth/user-not-found'
   ) {
-    return new AuthFlowError(
-      'Tu sesión expiró o fue revocada (ya no es válida). Por favor, vuelve a iniciar sesión.',
-      { code: rawCode, isSessionRevoked: true }
-    );
+    return new AuthFlowError(msg.errSessionRevoked, { code: rawCode, isSessionRevoked: true });
   }
 
   // 7. Error de Custom Token inválido o expirado
   if (rawCode === 'auth/invalid-custom-token' || rawCode === 'auth/custom-token-mismatch') {
-    return new AuthFlowError(
-      'No se pudo validar la sesión segura con Firebase Authentication. Intenta iniciar sesión nuevamente.',
-      { code: rawCode }
-    );
+    return new AuthFlowError(msg.errInvalidCustomToken, { code: rawCode });
   }
 
   // 8. Rate limit / protección contra abuso
   if (shortCode === 'resource-exhausted' || rawCode === 'auth/too-many-requests') {
-    return new AuthFlowError(
-      'Demasiados intentos en poco tiempo. Espera unos minutos antes de volver a intentarlo.',
-      { code: rawCode || 'auth/too-many-requests' }
-    );
+    return new AuthFlowError(msg.errTooManyRequests, {
+      code: rawCode || 'auth/too-many-requests',
+    });
   }
 
   // 9. Nombre de usuario o correo ya existente
   if (shortCode === 'already-exists' || rawCode === 'auth/email-already-in-use') {
     if (operation === 'link_recovery_email') {
-      return new AuthFlowError(
-        'Ese correo ya está asociado a otra cuenta en NITA o Google. Utiliza otro correo personal.',
-        { code: rawCode || 'auth/email-already-in-use' }
-      );
+      return new AuthFlowError(msg.errEmailAlreadyInUseLink, {
+        code: rawCode || 'auth/email-already-in-use',
+      });
     }
-    return new AuthFlowError(
-      'Ese nombre de usuario o correo ya está en uso. Por favor, elige otro o inicia sesión.',
-      { code: rawCode || 'auth/email-already-in-use' }
-    );
+    return new AuthFlowError(msg.errAccountAlreadyInUse, {
+      code: rawCode || 'auth/email-already-in-use',
+    });
   }
 
   // 10. Contraseña débil / incumplimiento de política de seguridad / identificador inválido
   if (rawCode === 'auth/weak-password' || rawCode === 'auth/password-does-not-meet-requirements') {
-    return new AuthFlowError(
-      'La contraseña no cumple con la política de seguridad: usa al menos 10 caracteres combinando mayúsculas, minúsculas, números y un símbolo, sin claves comunes ni secuencias.',
-      { code: rawCode }
-    );
+    return new AuthFlowError(msg.errWeakPasswordPolicy, { code: rawCode });
   }
   if (rawCode === 'auth/invalid-email') {
     if (operation === 'reset_password' || operation === 'link_recovery_email') {
-      return new AuthFlowError('El correo electrónico ingresado no es válido.', { code: rawCode });
+      return new AuthFlowError(msg.errInvalidEmailFormat, { code: rawCode });
     }
-    return new AuthFlowError('El nombre de usuario ingresado no es válido.', { code: rawCode });
+    return new AuthFlowError(msg.errInvalidUsernameFormat, { code: rawCode });
+  }
+
+  // 10b. Rechazos de App Check / reCAPTCHA anti-bots
+  if (
+    rawCode === 'auth/firebase-app-check-token-is-invalid' ||
+    rawCode === 'auth/invalid-app-check-token' ||
+    rawCode === 'auth/missing-app-check-token' ||
+    rawCode === 'auth/invalid-recaptcha-token' ||
+    rawCode === 'auth/missing-recaptcha-token' ||
+    rawCode === 'auth/recaptcha-not-enabled' ||
+    rawCode === 'auth/invalid-recaptcha-action' ||
+    rawCode === 'auth/missing-recaptcha-version' ||
+    rawCode === 'auth/invalid-recaptcha-version'
+  ) {
+    return new AuthFlowError(msg.errAppCheckAntiBots, { code: rawCode });
   }
 
   // 11. Unauthenticated heredado
@@ -299,56 +306,52 @@ export function mapAuthBackendError(err: unknown, operation: AuthOperation): Aut
         loweredMessage.includes('debes iniciar sesión');
 
       if (looksRevoked) {
-        return new AuthFlowError(
-          'Tu sesión actual fue revocada o expiró. Vuelve a iniciar sesión para continuar.',
-          { code: rawCode || 'functions/unauthenticated', isSessionRevoked: true }
-        );
+        return new AuthFlowError(msg.errUnauthenticatedRevoked, {
+          code: rawCode || 'functions/unauthenticated',
+          isSessionRevoked: true,
+        });
       }
 
-      return new AuthFlowError('La contraseña actual ingresada es incorrecta.', {
+      return new AuthFlowError(msg.errCurrentPasswordIncorrect, {
         code: rawCode || 'functions/unauthenticated',
       });
     }
 
-    return new AuthFlowError('Usuario o contraseña incorrectos.', {
+    return new AuthFlowError(msg.errInvalidCredentials, {
       code: rawCode || 'functions/unauthenticated',
     });
   }
 
   // 12. Precondición fallida
   if (shortCode === 'failed-precondition') {
-    return new AuthFlowError(
-      'No fue posible completar la autenticación por una inconsistencia de seguridad en la cuenta. Intenta nuevamente o contacta soporte.',
-      { code: rawCode || 'functions/failed-precondition' }
-    );
+    return new AuthFlowError(msg.errFailedPrecondition, {
+      code: rawCode || 'functions/failed-precondition',
+    });
   }
 
   // 13. Permiso denegado
   if (shortCode === 'permission-denied') {
-    return new AuthFlowError(
-      'Esta operación solo está disponible para cuentas autenticadas con usuario y contraseña de NITA.',
-      { code: rawCode || 'functions/permission-denied' }
-    );
+    return new AuthFlowError(msg.errPermissionDeniedPasswordOnly, {
+      code: rawCode || 'functions/permission-denied',
+    });
   }
 
   // 14. Argumentos inválidos
   if (shortCode === 'invalid-argument') {
-    return new AuthFlowError(
-      sanitizeSafeValidationMessage(rawMessage, 'Los datos ingresados no son válidos.'),
-      { code: rawCode || 'functions/invalid-argument' }
-    );
+    return new AuthFlowError(sanitizeSafeValidationMessage(rawMessage, msg.errInvalidArgumentFallback), {
+      code: rawCode || 'functions/invalid-argument',
+    });
   }
 
   // 15. Conflicto transaccional / abortado
   if (shortCode === 'aborted') {
-    return new AuthFlowError(
-      'La operación fue interrumpida por un cambio simultáneo en la cuenta. Intenta nuevamente.',
-      { code: rawCode || 'functions/aborted' }
-    );
+    return new AuthFlowError(msg.errAbortedConflict, {
+      code: rawCode || 'functions/aborted',
+    });
   }
 
   // 16. Genérico seguro (nunca exponer detalles internos)
-  return new AuthFlowError('No se pudo completar la operación de autenticación. Intenta nuevamente.', {
+  return new AuthFlowError(msg.errInternalGeneric, {
     code: rawCode || 'auth/internal-error',
   });
 }
@@ -358,22 +361,26 @@ export function mapAuthBackendError(err: unknown, operation: AuthOperation): Aut
  * - 3 to 25 characters
  * - Letters, numbers, underscores, dots, hyphens
  */
-export function validateUsernameFormat(username: string): { valid: boolean; error?: string } {
+export function validateUsernameFormat(
+  username: string,
+  language?: string
+): { valid: boolean; error?: string } {
+  const msg = getAuthMessages(language);
   const trimmed = typeof username === 'string' ? username.trim() : '';
   if (!trimmed) {
-    return { valid: false, error: 'Por favor, ingresa un nombre de usuario.' };
+    return { valid: false, error: msg.usernameEmpty };
   }
   if (trimmed.length < 3) {
-    return { valid: false, error: 'El nombre de usuario debe tener al menos 3 caracteres.' };
+    return { valid: false, error: msg.usernameTooShort };
   }
   if (trimmed.length > 25) {
-    return { valid: false, error: 'El nombre de usuario no puede tener más de 25 caracteres.' };
+    return { valid: false, error: msg.usernameTooLong };
   }
   const validRegex = /^[a-zA-Z0-9_.-]+$/;
   if (!validRegex.test(trimmed)) {
     return {
       valid: false,
-      error: 'El nombre de usuario solo puede contener letras, números, guiones y puntos.',
+      error: msg.usernameInvalidChars,
     };
   }
   return { valid: true };
@@ -382,27 +389,31 @@ export function validateUsernameFormat(username: string): { valid: boolean; erro
 /**
  * Validates a real recovery email address (rejects synthetic @users.nita.app emails).
  */
-export function validateRecoveryEmailFormat(email: string): {
+export function validateRecoveryEmailFormat(
+  email: string,
+  language?: string
+): {
   valid: boolean;
   normalized?: string;
   error?: string;
 } {
+  const msg = getAuthMessages(language);
   const trimmed = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (!trimmed) {
-    return { valid: false, error: 'Por favor, ingresa un correo electrónico.' };
+    return { valid: false, error: msg.emailEmpty };
   }
   if (trimmed.length > MAX_EMAIL_LENGTH) {
-    return { valid: false, error: 'El correo electrónico excede la longitud máxima permitida.' };
+    return { valid: false, error: msg.emailTooLong };
   }
   if (isSyntheticNitaEmail(trimmed)) {
     return {
       valid: false,
-      error: 'Ingresa un correo electrónico personal real para poder recibir enlaces de recuperación.',
+      error: msg.emailSyntheticRejected,
     };
   }
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   if (!emailRegex.test(trimmed)) {
-    return { valid: false, error: 'El correo electrónico ingresado no es válido.' };
+    return { valid: false, error: msg.emailInvalid };
   }
   return { valid: true, normalized: trimmed };
 }
@@ -581,50 +592,52 @@ export function evaluatePasswordStrength(
  */
 export function validatePasswordFormat(
   password: string,
-  context?: { username?: string; email?: string }
+  context?: { username?: string; email?: string; language?: string },
+  language?: string
 ): { valid: boolean; error?: string; checks?: PasswordRequirementCheck } {
+  const msg = getAuthMessages(language ?? context?.language);
   if (typeof password !== 'string' || !password) {
-    return { valid: false, error: 'Por favor, ingresa una contraseña.' };
+    return { valid: false, error: msg.passwordEmpty };
   }
   const checks = evaluatePasswordStrength(password, context);
 
   if (!checks.maxLength) {
-    return { valid: false, error: 'La contraseña excede la longitud máxima permitida.', checks };
+    return { valid: false, error: msg.passwordTooLong, checks };
   }
   if (!checks.minLength) {
     return {
       valid: false,
-      error: `La contraseña debe tener al menos ${MIN_PASSWORD_LENGTH} caracteres.`,
+      error: msg.passwordTooShortTemplate.replace('{min}', String(MIN_PASSWORD_LENGTH)),
       checks,
     };
   }
   if (!checks.hasUppercase) {
-    return { valid: false, error: 'La contraseña debe incluir al menos una letra mayúscula.', checks };
+    return { valid: false, error: msg.passwordNeedUppercase, checks };
   }
   if (!checks.hasLowercase) {
-    return { valid: false, error: 'La contraseña debe incluir al menos una letra minúscula.', checks };
+    return { valid: false, error: msg.passwordNeedLowercase, checks };
   }
   if (!checks.hasNumber) {
-    return { valid: false, error: 'La contraseña debe incluir al menos un número.', checks };
+    return { valid: false, error: msg.passwordNeedNumber, checks };
   }
   if (!checks.hasSymbol) {
     return {
       valid: false,
-      error: 'La contraseña debe incluir al menos un símbolo (por ejemplo: ! @ # $ % & *).',
+      error: msg.passwordNeedSymbol,
       checks,
     };
   }
   if (!checks.notContainsIdentifier) {
     return {
       valid: false,
-      error: 'La contraseña no puede contener tu nombre de usuario ni tu correo electrónico.',
+      error: msg.passwordContainsIdentifier,
       checks,
     };
   }
   if (!checks.notTrivial) {
     return {
       valid: false,
-      error: 'La contraseña es demasiado común o fácil de adivinar (evita claves frecuentes, secuencias como 1234 o caracteres repetidos).',
+      error: msg.passwordTrivialOrCommon,
       checks,
     };
   }
@@ -651,29 +664,34 @@ async function enforceFirebasePasswordPolicy(
 
   if (!status || status.isValid) return;
 
+  const msg = getAuthMessages(deps?.languageCode);
   const missing: string[] = [];
   if (status.meetsMinPasswordLength === false) {
     const minLen = status.passwordPolicy?.customStrengthOptions?.minPasswordLength;
-    missing.push(minLen ? `al menos ${minLen} caracteres` : 'el largo mínimo exigido');
+    missing.push(
+      minLen
+        ? msg.policyAtLeastCharsTemplate.replace('{min}', String(minLen))
+        : msg.policyMinRequiredFallback
+    );
   }
   if (status.meetsMaxPasswordLength === false) {
-    missing.push('no superar el largo máximo');
+    missing.push(msg.policyMaxLengthExceeded);
   }
   if (status.containsUppercaseLetter === false) {
-    missing.push('una letra mayúscula');
+    missing.push(msg.policyUppercase);
   }
   if (status.containsLowercaseLetter === false) {
-    missing.push('una letra minúscula');
+    missing.push(msg.policyLowercase);
   }
   if (status.containsNumericCharacter === false) {
-    missing.push('un número');
+    missing.push(msg.policyNumber);
   }
   if (status.containsNonAlphanumericCharacter === false) {
-    missing.push('un símbolo permitido');
+    missing.push(msg.policySymbol);
   }
 
-  const detail = missing.length > 0 ? `: requiere ${missing.join(', ')}` : '';
-  throw new AuthFlowError(`La contraseña no cumple con la política de seguridad de la cuenta${detail}.`, {
+  const detail = missing.length > 0 ? `${msg.policySummaryDetailPrefix}${missing.join(', ')}` : '';
+  throw new AuthFlowError(msg.policySummaryTemplate.replace('{detail}', detail), {
     code: 'auth/password-does-not-meet-requirements',
   });
 }
@@ -696,9 +714,10 @@ export async function registerUserAccount(
   password: string,
   deps?: AuthAccountDeps
 ): Promise<CachedUserData> {
-  const usernameCheck = validateUsernameFormat(username);
+  const msg = getAuthMessages(deps?.languageCode);
+  const usernameCheck = validateUsernameFormat(username, deps?.languageCode);
   if (!usernameCheck.valid) {
-    throw new AuthFlowError(usernameCheck.error || 'Nombre de usuario inválido.', {
+    throw new AuthFlowError(usernameCheck.error || msg.invalidUsernameFallback, {
       code: 'auth/invalid-email',
     });
   }
@@ -706,30 +725,34 @@ export async function registerUserAccount(
   const rawRecoveryEmail = typeof deps?.recoveryEmail === 'string' ? deps.recoveryEmail.trim() : '';
   let verifiedRecoveryFormatEmail: string | null = null;
   if (rawRecoveryEmail.length > 0) {
-    const emailCheck = validateRecoveryEmailFormat(rawRecoveryEmail);
+    const emailCheck = validateRecoveryEmailFormat(rawRecoveryEmail, deps?.languageCode);
     if (!emailCheck.valid || !emailCheck.normalized) {
-      throw new AuthFlowError(emailCheck.error || 'El correo de recuperación no es válido.', {
+      throw new AuthFlowError(emailCheck.error || msg.invalidRecoveryEmailFallback, {
         code: 'auth/invalid-email',
       });
     }
     verifiedRecoveryFormatEmail = emailCheck.normalized;
   }
 
-  const passwordCheck = validatePasswordFormat(password, {
-    username,
-    email: verifiedRecoveryFormatEmail || undefined,
-  });
+  const passwordCheck = validatePasswordFormat(
+    password,
+    {
+      username,
+      email: verifiedRecoveryFormatEmail || undefined,
+    },
+    deps?.languageCode
+  );
   if (!passwordCheck.valid) {
-    throw new AuthFlowError(passwordCheck.error || 'Contraseña inválida.', {
+    throw new AuthFlowError(passwordCheck.error || msg.invalidPasswordFallback, {
       code: 'auth/weak-password',
     });
   }
 
   if (isDeviceOffline(deps)) {
-    throw new AuthFlowError(
-      'No hay conexión a internet. Conéctate para crear una cuenta o usa "Ingresar sin cuenta".',
-      { code: 'auth/network-request-failed', isOfflineOrNetwork: true }
-    );
+    throw new AuthFlowError(msg.offlineRegister, {
+      code: 'auth/network-request-failed',
+      isOfflineOrNetwork: true,
+    });
   }
 
   const cleanUsername = username.trim();
@@ -745,11 +768,11 @@ export async function registerUserAccount(
     const credential = await createFn(targetAuth, authEmail, password);
     fbUser = credential.user;
   } catch (err) {
-    throw mapAuthBackendError(err, 'register');
+    throw mapAuthBackendError(err, 'register', deps?.languageCode);
   }
 
   if (!fbUser || !fbUser.uid || fbUser.isAnonymous) {
-    throw new AuthFlowError('No se pudo crear la cuenta en Firebase Authentication.', {
+    throw new AuthFlowError(msg.createAccountFailed, {
       code: 'auth/internal-error',
     });
   }
@@ -804,6 +827,7 @@ export async function signInUserAccount(
   password: string,
   deps?: AuthAccountDeps
 ): Promise<CachedUserData> {
+  const msg = getAuthMessages(deps?.languageCode);
   const cleanIdentifier = typeof identifier === 'string' ? identifier.trim() : '';
   const isEmailLogin = cleanIdentifier.includes('@');
 
@@ -811,18 +835,18 @@ export async function signInUserAccount(
   let fallbackDisplayName: string;
 
   if (isEmailLogin) {
-    const emailCheck = validateRecoveryEmailFormat(cleanIdentifier);
+    const emailCheck = validateRecoveryEmailFormat(cleanIdentifier, deps?.languageCode);
     if (!emailCheck.valid || !emailCheck.normalized) {
-      throw new AuthFlowError(emailCheck.error || 'El correo electrónico ingresado no es válido.', {
+      throw new AuthFlowError(emailCheck.error || msg.errInvalidEmailFormat, {
         code: 'auth/invalid-email',
       });
     }
     authEmail = emailCheck.normalized;
     fallbackDisplayName = authEmail.split('@')[0] || 'Usuario';
   } else {
-    const usernameCheck = validateUsernameFormat(cleanIdentifier);
+    const usernameCheck = validateUsernameFormat(cleanIdentifier, deps?.languageCode);
     if (!usernameCheck.valid) {
-      throw new AuthFlowError(usernameCheck.error || 'Nombre de usuario inválido.', {
+      throw new AuthFlowError(usernameCheck.error || msg.invalidUsernameFallback, {
         code: 'auth/invalid-email',
       });
     }
@@ -831,24 +855,25 @@ export async function signInUserAccount(
   }
 
   if (typeof password !== 'string' || !password) {
-    throw new AuthFlowError('Por favor, ingresa tu contraseña.', {
+    throw new AuthFlowError(msg.missingLoginPassword, {
       code: 'auth/invalid-credential',
     });
   }
   if (password.length > MAX_PASSWORD_LENGTH) {
-    throw new AuthFlowError('La contraseña excede la longitud máxima permitida.', {
+    throw new AuthFlowError(msg.passwordTooLong, {
       code: 'auth/invalid-credential',
     });
   }
 
   if (isDeviceOffline(deps)) {
-    throw new AuthFlowError(
-      'No hay conexión a internet. Conéctate para iniciar sesión o usa "Ingresar sin cuenta".',
-      { code: 'auth/network-request-failed', isOfflineOrNetwork: true }
-    );
+    throw new AuthFlowError(msg.offlineSignIn, {
+      code: 'auth/network-request-failed',
+      isOfflineOrNetwork: true,
+    });
   }
 
   const targetAuth = deps?.authInstance || auth;
+  applyAuthLanguageCode(targetAuth, deps?.languageCode);
   await ensureTargetPersistence(deps);
 
   let fbUser: User;
@@ -857,11 +882,11 @@ export async function signInUserAccount(
     const credential = await signInFn(targetAuth, authEmail, password);
     fbUser = credential.user;
   } catch (err) {
-    throw mapAuthBackendError(err, 'signin');
+    throw mapAuthBackendError(err, 'signin', deps?.languageCode);
   }
 
   if (!fbUser || !fbUser.uid || fbUser.isAnonymous) {
-    throw new AuthFlowError('No se pudo validar la sesión en Firebase Authentication.', {
+    throw new AuthFlowError(msg.validateSessionFailed, {
       code: 'auth/internal-error',
     });
   }
@@ -903,39 +928,38 @@ export async function requestPasswordReset(
   identifier: string,
   deps?: AuthAccountDeps
 ): Promise<{ email: string; neutralMessage: string }> {
+  const msg = getAuthMessages(deps?.languageCode);
   const cleanIdentifier = typeof identifier === 'string' ? identifier.trim() : '';
   if (!cleanIdentifier) {
-    throw new AuthFlowError('Ingresa el correo electrónico vinculado a tu cuenta.', {
+    throw new AuthFlowError(msg.resetEnterEmail, {
       code: 'auth/invalid-email',
     });
   }
 
   if (!cleanIdentifier.includes('@')) {
-    throw new AuthFlowError(
-      'Ingresaste un nombre de usuario. Para recuperar tu contraseña debes ingresar el correo de recuperación vinculado a tu cuenta. Si tu cuenta solo tiene usuario y nunca vinculaste un correo en Ajustes, no es posible enviar un enlace por correo.',
-      { code: 'auth/missing-recovery-email' }
-    );
+    throw new AuthFlowError(msg.resetUsernameEnteredNotEmail, {
+      code: 'auth/missing-recovery-email',
+    });
   }
 
-  const emailCheck = validateRecoveryEmailFormat(cleanIdentifier);
+  const emailCheck = validateRecoveryEmailFormat(cleanIdentifier, deps?.languageCode);
   if (!emailCheck.valid || !emailCheck.normalized) {
-    throw new AuthFlowError(emailCheck.error || 'El correo electrónico ingresado no es válido.', {
+    throw new AuthFlowError(emailCheck.error || msg.errInvalidEmailFormat, {
       code: 'auth/invalid-email',
     });
   }
 
   if (isDeviceOffline(deps)) {
-    throw new AuthFlowError(
-      'No hay conexión a internet. Conéctate para solicitar la recuperación de contraseña.',
-      { code: 'auth/network-request-failed', isOfflineOrNetwork: true }
-    );
+    throw new AuthFlowError(msg.offlineResetRequest, {
+      code: 'auth/network-request-failed',
+      isOfflineOrNetwork: true,
+    });
   }
 
   const targetAuth = deps?.authInstance || auth;
   applyAuthLanguageCode(targetAuth, deps?.languageCode);
 
-  const neutralMessage =
-    'Si existe una cuenta asociada a ese correo electrónico, recibirás un enlace para restablecer tu contraseña en unos minutos. Revisa también tu carpeta de spam.';
+  const neutralMessage = msg.resetNeutralSuccess;
 
   try {
     const resetFn = deps?.sendPasswordResetFn || sendPasswordResetEmail;
@@ -947,7 +971,7 @@ export async function requestPasswordReset(
       // Prevent account enumeration while preserving user experience
       return { email: emailCheck.normalized, neutralMessage };
     }
-    throw mapAuthBackendError(err, 'reset_password');
+    throw mapAuthBackendError(err, 'reset_password', deps?.languageCode);
   }
 }
 
@@ -958,25 +982,27 @@ export async function verifyPasswordResetActionCode(
   oobCode: string,
   deps?: AuthAccountDeps
 ): Promise<string> {
+  const msg = getAuthMessages(deps?.languageCode);
   const cleanCode = typeof oobCode === 'string' ? oobCode.trim() : '';
   if (!cleanCode) {
-    throw new AuthFlowError('El enlace de recuperación no es válido o está incompleto.', {
+    throw new AuthFlowError(msg.resetLinkInvalidOrIncomplete, {
       code: 'auth/invalid-action-code',
     });
   }
   if (isDeviceOffline(deps)) {
-    throw new AuthFlowError('No hay conexión a internet para validar el enlace de recuperación.', {
+    throw new AuthFlowError(msg.offlineVerifyResetCode, {
       code: 'auth/network-request-failed',
       isOfflineOrNetwork: true,
     });
   }
 
   const targetAuth = deps?.authInstance || auth;
+  applyAuthLanguageCode(targetAuth, deps?.languageCode);
   try {
     const verifyFn = deps?.verifyPasswordResetCodeFn || verifyPasswordResetCode;
     return await verifyFn(targetAuth, cleanCode);
   } catch (err) {
-    throw mapAuthBackendError(err, 'reset_password');
+    throw mapAuthBackendError(err, 'reset_password', deps?.languageCode);
   }
 }
 
@@ -988,34 +1014,36 @@ export async function confirmPasswordResetWithCode(
   newPassword: string,
   deps?: AuthAccountDeps
 ): Promise<void> {
+  const msg = getAuthMessages(deps?.languageCode);
   const cleanCode = typeof oobCode === 'string' ? oobCode.trim() : '';
   if (!cleanCode) {
-    throw new AuthFlowError('El enlace de recuperación no es válido o está incompleto.', {
+    throw new AuthFlowError(msg.resetLinkInvalidOrIncomplete, {
       code: 'auth/invalid-action-code',
     });
   }
 
-  const passCheck = validatePasswordFormat(newPassword);
+  const passCheck = validatePasswordFormat(newPassword, undefined, deps?.languageCode);
   if (!passCheck.valid) {
-    throw new AuthFlowError(passCheck.error || 'La nueva contraseña no es válida.', {
+    throw new AuthFlowError(passCheck.error || msg.invalidNewPasswordFallback, {
       code: 'auth/weak-password',
     });
   }
 
   if (isDeviceOffline(deps)) {
-    throw new AuthFlowError('No hay conexión a internet para guardar la nueva contraseña.', {
+    throw new AuthFlowError(msg.offlineConfirmResetCode, {
       code: 'auth/network-request-failed',
       isOfflineOrNetwork: true,
     });
   }
 
   const targetAuth = deps?.authInstance || auth;
+  applyAuthLanguageCode(targetAuth, deps?.languageCode);
   await enforceFirebasePasswordPolicy(targetAuth, newPassword, deps);
   try {
     const confirmFn = deps?.confirmPasswordResetFn || confirmPasswordReset;
     await confirmFn(targetAuth, cleanCode, newPassword);
   } catch (err) {
-    throw mapAuthBackendError(err, 'reset_password');
+    throw mapAuthBackendError(err, 'reset_password', deps?.languageCode);
   }
 }
 
@@ -1028,14 +1056,15 @@ export async function linkRecoveryEmail(
   recoveryEmail: string,
   deps?: AuthAccountDeps
 ): Promise<{ pendingEmail: string }> {
+  const msg = getAuthMessages(deps?.languageCode);
   const targetAuth = deps?.authInstance || auth;
   const currentUser = targetAuth.currentUser;
 
   if (!currentUser) {
-    throw new AuthFlowError(
-      'Debes iniciar sesión con una cuenta de usuario y contraseña NITA para vincular un correo de recuperación.',
-      { code: 'auth/user-token-expired', isSessionRevoked: true }
-    );
+    throw new AuthFlowError(msg.mustSignInToLinkRecovery, {
+      code: 'auth/user-token-expired',
+      isSessionRevoked: true,
+    });
   }
 
   const hasPasswordProvider = Boolean(
@@ -1043,35 +1072,35 @@ export async function linkRecoveryEmail(
       isSyntheticNitaEmail(currentUser.email)
   );
   if (!hasPasswordProvider) {
-    throw new AuthFlowError(
-      'Esta operación solo está disponible para cuentas autenticadas con usuario y contraseña de NITA.',
-      { code: 'functions/permission-denied', isSessionRevoked: false }
-    );
+    throw new AuthFlowError(msg.errPermissionDeniedPasswordOnly, {
+      code: 'functions/permission-denied',
+      isSessionRevoked: false,
+    });
   }
 
   if (typeof currentPassword !== 'string' || !currentPassword) {
-    throw new AuthFlowError('Por favor, ingresa tu contraseña actual para confirmar tu identidad.', {
+    throw new AuthFlowError(msg.missingCurrentPasswordReauth, {
       code: 'auth/invalid-credential',
     });
   }
   if (currentPassword.length > MAX_PASSWORD_LENGTH) {
-    throw new AuthFlowError('La contraseña actual excede la longitud máxima permitida.', {
+    throw new AuthFlowError(msg.currentPasswordTooLong, {
       code: 'auth/invalid-credential',
     });
   }
 
-  const emailCheck = validateRecoveryEmailFormat(recoveryEmail);
+  const emailCheck = validateRecoveryEmailFormat(recoveryEmail, deps?.languageCode);
   if (!emailCheck.valid || !emailCheck.normalized) {
-    throw new AuthFlowError(emailCheck.error || 'El correo electrónico ingresado no es válido.', {
+    throw new AuthFlowError(emailCheck.error || msg.errInvalidEmailFormat, {
       code: 'auth/invalid-email',
     });
   }
 
   if (isDeviceOffline(deps)) {
-    throw new AuthFlowError(
-      'No hay conexión a internet. Necesitas conexión para vincular un correo de recuperación.',
-      { code: 'auth/network-request-failed', isOfflineOrNetwork: true }
-    );
+    throw new AuthFlowError(msg.offlineLinkRecovery, {
+      code: 'auth/network-request-failed',
+      isOfflineOrNetwork: true,
+    });
   }
 
   const existingSession = getActiveSession();
@@ -1084,10 +1113,10 @@ export async function linkRecoveryEmail(
     (fallbackName ? usernameToSyntheticEmail(fallbackName) : '');
 
   if (!emailForReauth) {
-    throw new AuthFlowError(
-      'Tu sesión actual no tiene credenciales válidas para esta operación. Vuelve a iniciar sesión.',
-      { code: 'auth/user-token-expired', isSessionRevoked: true }
-    );
+    throw new AuthFlowError(msg.sessionMissingCredentials, {
+      code: 'auth/user-token-expired',
+      isSessionRevoked: true,
+    });
   }
 
   applyAuthLanguageCode(targetAuth, deps?.languageCode);
@@ -1103,7 +1132,7 @@ export async function linkRecoveryEmail(
     const updateEmailFn = deps?.verifyBeforeUpdateEmailFn || verifyBeforeUpdateEmail;
     await updateEmailFn(currentUser, emailCheck.normalized);
   } catch (err) {
-    throw mapAuthBackendError(err, 'link_recovery_email');
+    throw mapAuthBackendError(err, 'link_recovery_email', deps?.languageCode);
   }
 
   return { pendingEmail: emailCheck.normalized };
@@ -1113,24 +1142,25 @@ export async function linkRecoveryEmail(
  * Resends verification email for a password user who already has a non-synthetic email that is not yet verified.
  */
 export async function resendRecoveryVerificationEmail(deps?: AuthAccountDeps): Promise<void> {
+  const msg = getAuthMessages(deps?.languageCode);
   const targetAuth = deps?.authInstance || auth;
   const currentUser = targetAuth.currentUser;
 
   if (!currentUser) {
-    throw new AuthFlowError('Debes iniciar sesión para reenviar el correo de verificación.', {
+    throw new AuthFlowError(msg.mustSignInToResendVerification, {
       code: 'auth/user-token-expired',
       isSessionRevoked: true,
     });
   }
 
   if (!currentUser.email || isSyntheticNitaEmail(currentUser.email)) {
-    throw new AuthFlowError('Primero vincula un correo electrónico real de recuperación.', {
+    throw new AuthFlowError(msg.linkRecoveryEmailFirst, {
       code: 'auth/invalid-email',
     });
   }
 
   if (isDeviceOffline(deps)) {
-    throw new AuthFlowError('No hay conexión a internet para reenviar la verificación.', {
+    throw new AuthFlowError(msg.offlineResendVerification, {
       code: 'auth/network-request-failed',
       isOfflineOrNetwork: true,
     });
@@ -1142,7 +1172,7 @@ export async function resendRecoveryVerificationEmail(deps?: AuthAccountDeps): P
     const verifyFn = deps?.sendEmailVerificationFn || sendEmailVerification;
     await verifyFn(currentUser);
   } catch (err) {
-    throw mapAuthBackendError(err, 'verify_email');
+    throw mapAuthBackendError(err, 'verify_email', deps?.languageCode);
   }
 }
 
@@ -1155,11 +1185,12 @@ export async function changeUserPassword(
   newPassword: string,
   deps?: AuthAccountDeps
 ): Promise<{ uid: string }> {
+  const msg = getAuthMessages(deps?.languageCode);
   const targetAuth = deps?.authInstance || auth;
   const currentUser = targetAuth.currentUser;
 
   if (!currentUser) {
-    throw new AuthFlowError('Debes iniciar sesión con una cuenta de usuario y contraseña NITA para cambiar tu clave.', {
+    throw new AuthFlowError(msg.mustSignInToChangePassword, {
       code: 'auth/user-token-expired',
       isSessionRevoked: true,
     });
@@ -1170,19 +1201,19 @@ export async function changeUserPassword(
       isSyntheticNitaEmail(currentUser.email)
   );
   if (!hasPasswordProvider) {
-    throw new AuthFlowError('Esta operación solo está disponible para cuentas autenticadas con usuario y contraseña de NITA.', {
+    throw new AuthFlowError(msg.errPermissionDeniedPasswordOnly, {
       code: 'functions/permission-denied',
       isSessionRevoked: false,
     });
   }
 
   if (typeof currentPassword !== 'string' || !currentPassword) {
-    throw new AuthFlowError('Por favor, ingresa tu contraseña actual.', {
+    throw new AuthFlowError(msg.missingCurrentPassword, {
       code: 'auth/invalid-credential',
     });
   }
   if (currentPassword.length > MAX_PASSWORD_LENGTH) {
-    throw new AuthFlowError('La contraseña actual excede la longitud máxima permitida.', {
+    throw new AuthFlowError(msg.currentPasswordTooLong, {
       code: 'auth/invalid-credential',
     });
   }
@@ -1193,21 +1224,25 @@ export async function changeUserPassword(
     currentUser.displayName ||
     '';
 
-  const newPassCheck = validatePasswordFormat(newPassword, {
-    username: fallbackName || undefined,
-    email: isSyntheticNitaEmail(currentUser.email) ? undefined : currentUser.email || undefined,
-  });
+  const newPassCheck = validatePasswordFormat(
+    newPassword,
+    {
+      username: fallbackName || undefined,
+      email: isSyntheticNitaEmail(currentUser.email) ? undefined : currentUser.email || undefined,
+    },
+    deps?.languageCode
+  );
   if (!newPassCheck.valid) {
-    throw new AuthFlowError(newPassCheck.error || 'La nueva contraseña no es válida.', {
+    throw new AuthFlowError(newPassCheck.error || msg.invalidNewPasswordFallback, {
       code: 'auth/weak-password',
     });
   }
 
   if (isDeviceOffline(deps)) {
-    throw new AuthFlowError(
-      'No hay conexión a internet. Necesitas conexión para cambiar tu contraseña.',
-      { code: 'auth/network-request-failed', isOfflineOrNetwork: true }
-    );
+    throw new AuthFlowError(msg.offlineChangePassword, {
+      code: 'auth/network-request-failed',
+      isOfflineOrNetwork: true,
+    });
   }
 
   const emailForReauth =
@@ -1215,12 +1250,13 @@ export async function changeUserPassword(
     (fallbackName ? usernameToSyntheticEmail(fallbackName) : '');
 
   if (!emailForReauth) {
-    throw new AuthFlowError('Tu sesión actual no tiene credenciales válidas para esta operación. Vuelve a iniciar sesión.', {
+    throw new AuthFlowError(msg.sessionMissingCredentials, {
       code: 'auth/user-token-expired',
       isSessionRevoked: true,
     });
   }
 
+  applyAuthLanguageCode(targetAuth, deps?.languageCode);
   await enforceFirebasePasswordPolicy(targetAuth, newPassword, deps);
 
   try {
@@ -1238,7 +1274,7 @@ export async function changeUserPassword(
       await currentUser.getIdToken(true).catch(() => {});
     }
   } catch (err) {
-    throw mapAuthBackendError(err, 'change_password');
+    throw mapAuthBackendError(err, 'change_password', deps?.languageCode);
   }
 
   const displayName =

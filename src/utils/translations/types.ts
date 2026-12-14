@@ -231,6 +231,7 @@ export interface Translations {
   authResetSendBtn: string;
   authResetSendingBtn: string;
   authBackToLoginBtn: string;
+  authBackToAppBtn: string;
   authResetNewPassTitle: string;
   authResetNewPassDesc: string;
   authResetConfirmBtn: string;

@@ -68,18 +68,19 @@ service cloud.firestore {
 
     function isValidJarAdjustmentsMap(m) {
       return m is map
-        && m.size() <= 10
-        && m.keys().hasOnly(['1', '2', '3', '4', '5', '101', '102', '103', '104', '105'])
-        && m.get('1', 0) is number
-        && m.get('2', 0) is number
-        && m.get('3', 0) is number
-        && m.get('4', 0) is number
-        && m.get('5', 0) is number
-        && m.get('101', 0) is number
-        && m.get('102', 0) is number
-        && m.get('103', 0) is number
-        && m.get('104', 0) is number
-        && m.get('105', 0) is number;
+        && (m.size() == 0
+          || (m.size() <= 10
+            && m.keys().hasOnly(['1', '2', '3', '4', '5', '101', '102', '103', '104', '105'])
+            && m.get('1', 0) is number
+            && m.get('2', 0) is number
+            && m.get('3', 0) is number
+            && m.get('4', 0) is number
+            && m.get('5', 0) is number
+            && m.get('101', 0) is number
+            && m.get('102', 0) is number
+            && m.get('103', 0) is number
+            && m.get('104', 0) is number
+            && m.get('105', 0) is number));
     }
 
     // 3. Validadores estructurales de listas y documentos financieros
@@ -89,9 +90,9 @@ service cloud.firestore {
         && c.id.matches('(?s)^.{1,64}$')
         && c.label.matches('(?s)^.{0,100}$')
         && c.color.matches('(?s)^.{0,32}$')
-        && c.get('isCustom', false) is bool
-        && c.get('badgeBg', '').matches('(?s)^.{0,64}$')
-        && c.get('badgeText', '').matches('(?s)^.{0,64}$');
+        && (!('isCustom' in c) || c.isCustom is bool)
+        && (!('badgeBg' in c) || c.badgeBg.matches('(?s)^.{0,64}$'))
+        && (!('badgeText' in c) || c.badgeText.matches('(?s)^.{0,64}$'));
     }
 
     function isValidFixedExpense(e) {
@@ -128,26 +129,43 @@ service cloud.firestore {
     }
 
     function areValidCategorySamples(l) {
+      let mid = int(l.size() / 2);
       return isValidCategoryItem(l[0])
         && (l.size() < 2 || isValidCategoryItem(l[1]))
-        && (l.size() != 4 || isValidCategoryItem(l[2]))
+        && (l.size() < 4 || l.size() > 7 || isValidCategoryItem(l[2]))
+        && (l.size() < 5 || l.size() > 7 || isValidCategoryItem(l[3]))
+        && (l.size() < 6 || l.size() > 7 || isValidCategoryItem(l[4]))
         && (l.size() < 6 || isValidCategoryItem(l[5]))
         && (l.size() < 11 || isValidCategoryItem(l[10]))
+        && (l.size() < 8 || mid == 5 || mid == 10 || isValidCategoryItem(l[mid]))
         && (l.size() < 3 || l.size() == 6 || l.size() == 11 || isValidCategoryItem(l[l.size() - 1]));
     }
 
     function areValidCategories(cats) {
       return cats is list
         && cats.size() <= 100
-        && (cats.size() == 0 || areValidCategorySamples(cats));
+        && (cats.size() == 0
+          || (areValidCategorySamples(cats)
+            && (cats.size() < 8 || isValidCategoryItem(cats[6]))
+            && (cats.size() < 9 || isValidCategoryItem(cats[7]))
+            && (cats.size() < 10 || isValidCategoryItem(cats[8]))
+            && (cats.size() < 11 || isValidCategoryItem(cats[9]))
+            && (cats.size() < 16 || isValidCategoryItem(cats[15]))
+            && (cats.size() < 26 || isValidCategoryItem(cats[25]))
+            && (cats.size() < 51 || isValidCategoryItem(cats[50]))
+            && (cats.size() < 76 || isValidCategoryItem(cats[75]))));
     }
 
     function areValidFixedSamples(l) {
+      let mid = int(l.size() / 2);
       return isValidFixedExpense(l[0])
         && (l.size() < 2 || isValidFixedExpense(l[1]))
-        && (l.size() != 4 || isValidFixedExpense(l[2]))
+        && (l.size() < 4 || l.size() > 7 || isValidFixedExpense(l[2]))
+        && (l.size() < 5 || l.size() > 7 || isValidFixedExpense(l[3]))
+        && (l.size() < 6 || l.size() > 7 || isValidFixedExpense(l[4]))
         && (l.size() < 6 || isValidFixedExpense(l[5]))
         && (l.size() < 11 || isValidFixedExpense(l[10]))
+        && (l.size() < 8 || mid == 5 || mid == 10 || isValidFixedExpense(l[mid]))
         && (l.size() < 3 || l.size() == 6 || l.size() == 11 || isValidFixedExpense(l[l.size() - 1]));
     }
 
@@ -155,19 +173,25 @@ service cloud.firestore {
       let mid = int(l.size() / 2);
       return isValidDatedItem(l[0])
         && (l.size() < 2 || isValidDatedItem(l[1]))
-        && (l.size() != 4 || isValidDatedItem(l[2]))
+        && (l.size() < 4 || l.size() > 7 || isValidDatedItem(l[2]))
+        && (l.size() < 5 || l.size() > 7 || isValidDatedItem(l[3]))
+        && (l.size() < 6 || l.size() > 7 || isValidDatedItem(l[4]))
         && (l.size() < 6 || isValidDatedItem(l[5]))
         && (l.size() < 11 || isValidDatedItem(l[10]))
-        && (l.size() < 7 || mid == 5 || mid == 10 || isValidDatedItem(l[mid]))
+        && (l.size() < 8 || mid == 5 || mid == 10 || isValidDatedItem(l[mid]))
         && (l.size() < 3 || l.size() == 6 || l.size() == 11 || isValidDatedItem(l[l.size() - 1]));
     }
 
     function areValidExtraIncomeSamples(l) {
+      let mid = int(l.size() / 2);
       return isValidExtraIncomeItem(l[0])
         && (l.size() < 2 || isValidExtraIncomeItem(l[1]))
-        && (l.size() != 4 || isValidExtraIncomeItem(l[2]))
+        && (l.size() < 4 || l.size() > 7 || isValidExtraIncomeItem(l[2]))
+        && (l.size() < 5 || l.size() > 7 || isValidExtraIncomeItem(l[3]))
+        && (l.size() < 6 || l.size() > 7 || isValidExtraIncomeItem(l[4]))
         && (l.size() < 6 || isValidExtraIncomeItem(l[5]))
         && (l.size() < 11 || isValidExtraIncomeItem(l[10]))
+        && (l.size() < 8 || mid == 5 || mid == 10 || isValidExtraIncomeItem(l[mid]))
         && (l.size() < 3 || l.size() == 6 || l.size() == 11 || isValidExtraIncomeItem(l[l.size() - 1]));
     }
 
@@ -278,9 +302,9 @@ service cloud.firestore {
         && (!('updatedAt' in d) || isValidMonthTimestamp(d.updatedAt))
         && (!('createdAt' in d) || isValidMonthTimestamp(d.createdAt))
         && (!('currency' in d) || d.currency == null || isValidCurrency(d.currency))
-        && d.get('id', 'x').matches('(?s)^.{1,64}$')
-        && d.get('syncStatus', '').matches('(?s)^.{0,32}$')
-        && d.get('isSynced', false) is bool;
+        && (!('id' in d) || d.id.matches('(?s)^.{1,64}$'))
+        && (!('syncStatus' in d) || d.syncStatus.matches('(?s)^.{0,32}$'))
+        && (!('isSynced' in d) || d.isSynced is bool);
     }
 
     function isValidMonthCoreFields(userId, monthKey, d) {

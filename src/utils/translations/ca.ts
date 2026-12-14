@@ -212,6 +212,7 @@ export const CA_TRANSLATIONS: Translations = {
   authResetSendBtn: 'Enviar enllaç de recuperació',
   authResetSendingBtn: 'Enviant enllaç...',
   authBackToLoginBtn: 'Tornar a iniciar sessió',
+  authBackToAppBtn: 'Tornar a NITA',
   authResetNewPassTitle: 'Crear nova contrasenya',
   authResetNewPassDesc: 'Introdueix la nova contrasenya per al compte {email}.',
   authResetConfirmBtn: 'Desar nova contrasenya',

@@ -44,6 +44,12 @@ import { DailyExpensesSection } from '../src/components/DailyExpensesSection';
 import { FixedExpensesSection } from '../src/components/FixedExpensesSection';
 import { CategoryInfo, ExtraIncome, FixedExpense, VariableExpense } from '../src/types/budget';
 import { fetchMonthsFromFirestore } from '../src/services/budgetSyncService';
+import {
+  initFirebaseAppCheck,
+  getAppCheckStatus,
+  resetAppCheckForTests,
+  resolveRecaptchaSiteKey,
+} from '../src/lib/appCheck';
 
 const noop = () => {};
 
@@ -641,5 +647,92 @@ describe('NITA — Auditoría Severidad Media: Regresiones y Soluciones', () => 
     assert.equal(isoRegex.test('not-a-valid-iso-timestamp'), false);
     assert.equal(isoRegex.test('2026-13-45T99:99:99Z'), false);
   });
+
+  test('15. Firebase App Check se inicializa antes de Auth/Firestore cuando hay Site Key, respeta emuladores/SSR y CSP habilita reCAPTCHA', () => {
+    resetAppCheckForTests();
+    const fakeApp = { name: '[DEFAULT]', options: {}, automaticDataCollectionEnabled: false } as any;
+
+    assert.equal(resolveRecaptchaSiteKey('  env-site-key ', 'config-key'), 'env-site-key');
+    assert.equal(resolveRecaptchaSiteKey('   ', ' config-key '), 'config-key');
+    assert.equal(resolveRecaptchaSiteKey('', ''), null);
+
+    // 1. Sin Site Key no inicializa ni falla
+    assert.equal(
+      initFirebaseAppCheck({ app: fakeApp, siteKey: '', isBrowser: true }),
+      null
+    );
+    assert.deepEqual(getAppCheckStatus(), {
+      initialized: false,
+      configured: false,
+      providerType: null,
+    });
+
+    // 2. En Node/SSR o emuladores no inicializa proveedor reCAPTCHA de navegador
+    assert.equal(
+      initFirebaseAppCheck({ app: fakeApp, siteKey: '6LeTestSiteKey', isBrowser: false }),
+      null
+    );
+    assert.equal(
+      initFirebaseAppCheck({ app: fakeApp, siteKey: '6LeTestSiteKey', isBrowser: true, isEmulator: true }),
+      null
+    );
+
+    // 3. En navegador con Site Key inicializa con tokenAutoRefresh y proveedor configurable (v3 / enterprise)
+    const providerCalls: Array<{ type: string; key: string }> = [];
+    const initCalls: Array<{ isTokenAutoRefreshEnabled?: boolean }> = [];
+    (globalThis as any).self = globalThis;
+    delete (globalThis as any).FIREBASE_APPCHECK_DEBUG_TOKEN;
+
+    const ac = initFirebaseAppCheck({
+      app: fakeApp,
+      siteKey: '6LeTestSiteKey',
+      providerType: 'enterprise',
+      debugToken: 'debug-should-ignore-on-prod',
+      hostname: 'ais-pre-az25agm7uboyqlfb4h5dm7-466887221565.us-east5.run.app',
+      isBrowser: true,
+      isEmulator: false,
+      createProviderFn: (type, key) => {
+        providerCalls.push({ type, key });
+        return { getToken: async () => ({ token: 'ok', expireTimeMillis: Date.now() + 60000 }) } as any;
+      },
+      initFn: (_app, opts) => {
+        initCalls.push({ isTokenAutoRefreshEnabled: opts.isTokenAutoRefreshEnabled });
+        return { app: _app } as any;
+      },
+    });
+
+    assert.ok(ac, 'Debe devolver instancia AppCheck al haber Site Key válida');
+    assert.deepEqual(providerCalls, [{ type: 'enterprise', key: '6LeTestSiteKey' }]);
+    assert.deepEqual(initCalls, [{ isTokenAutoRefreshEnabled: true }]);
+    assert.equal((globalThis as any).FIREBASE_APPCHECK_DEBUG_TOKEN, undefined, 'No debe activar debug token en dominio productivo');
+    assert.deepEqual(getAppCheckStatus(), {
+      initialized: true,
+      configured: true,
+      providerType: 'enterprise',
+    });
+
+    // Idempotente en llamadas posteriores
+    initFirebaseAppCheck({ app: fakeApp, siteKey: 'other', isBrowser: true });
+    assert.equal(initCalls.length, 1);
+
+    // 4. Verifica orden de arranque en firebase.ts y directivas reCAPTCHA en CSP + .env.example
+    const firebaseSrc = fs.readFileSync(path.resolve('src/lib/firebase.ts'), 'utf8');
+    const appCheckPos = firebaseSrc.indexOf('initFirebaseAppCheck(');
+    const getAuthPos = firebaseSrc.indexOf('getAuth(app)');
+    assert.ok(appCheckPos > 0 && appCheckPos < getAuthPos, 'initFirebaseAppCheck debe ejecutarse antes de getAuth(app)');
+
+    const html = fs.readFileSync(path.resolve('index.html'), 'utf8');
+    const csp = html.match(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i)?.[1] || '';
+    const connectSrc = csp.match(/connect-src\s+([^;]+)/i)?.[1] || '';
+    assert.ok(connectSrc.includes('https://www.google.com'), 'CSP connect-src debe permitir reCAPTCHA en www.google.com');
+    assert.ok(connectSrc.includes('https://www.gstatic.com'), 'CSP connect-src debe permitir recursos reCAPTCHA en www.gstatic.com');
+    assert.ok(connectSrc.includes('https://*.googleapis.com'), 'CSP connect-src debe permitir App Check en *.googleapis.com');
+
+    const envExample = fs.readFileSync(path.resolve('.env.example'), 'utf8');
+    assert.ok(envExample.includes('VITE_RECAPTCHA_SITE_KEY='), '.env.example debe documentar VITE_RECAPTCHA_SITE_KEY');
+
+    resetAppCheckForTests();
+  });
 });
+
 

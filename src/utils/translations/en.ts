@@ -212,6 +212,7 @@ export const EN_TRANSLATIONS: Translations = {
   authResetSendBtn: 'Send recovery link',
   authResetSendingBtn: 'Sending link...',
   authBackToLoginBtn: 'Back to sign in',
+  authBackToAppBtn: 'Back to NITA',
   authResetNewPassTitle: 'Set new password',
   authResetNewPassDesc: 'Enter your new password for {email}.',
   authResetConfirmBtn: 'Save new password',

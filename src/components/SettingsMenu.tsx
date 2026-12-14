@@ -213,6 +213,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
     const passCheck = validatePasswordFormat(newPasswordInput, {
       username: user?.displayName || undefined,
       email: user?.email || undefined,
+      language: selectedLanguage,
     });
     if (!passCheck.valid) {
       setChangePasswordError(passCheck.error || t.accountPasswordInvalidNew);
@@ -244,7 +245,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
     setRecoveryEmailError(null);
     setRecoveryEmailSuccess(null);
 
-    const emailCheck = validateRecoveryEmailFormat(recoveryEmailInput);
+    const emailCheck = validateRecoveryEmailFormat(recoveryEmailInput, selectedLanguage);
     if (!emailCheck.valid || !emailCheck.normalized) {
       setRecoveryEmailError(emailCheck.error || t.accountPasswordFailed);
       return;

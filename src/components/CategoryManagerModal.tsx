@@ -24,6 +24,8 @@ const PRESET_PALETTE = [
   '#059669', '#475569', '#8b5cf6', '#06b6d4', '#84cc16'
 ];
 
+const MAX_CATEGORIES = 100;
+
 export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   isOpen,
   onClose,
@@ -45,9 +47,11 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
 
   if (!isOpen) return null;
 
+  const isAtCategoryLimit = categories.length >= MAX_CATEGORIES;
+
   const handleCreateCategory = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCatLabel.trim()) return;
+    if (!newCatLabel.trim() || isAtCategoryLimit) return;
 
     const baseId = `cat_${Date.now()}`;
     const id = categories.some((c) => c.id === baseId)
@@ -130,10 +134,11 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                 <input
                   type="text"
                   maxLength={100}
+                  disabled={isAtCategoryLimit}
                   placeholder={t.catNamePlaceholder}
                   value={newCatLabel}
                   onChange={(e) => setNewCatLabel(e.target.value)}
-                  className="flex-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl px-3 py-2 text-xs placeholder:text-slate-400 focus:outline-hidden focus:border-indigo-500"
+                  className="flex-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl px-3 py-2 text-xs placeholder:text-slate-400 focus:outline-hidden focus:border-indigo-500 disabled:opacity-50"
                   required
                 />
 
@@ -142,21 +147,28 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                   <div className="flex items-center gap-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-1.5 shrink-0" title={t.chooseColor}>
                     <input
                       type="color"
+                      disabled={isAtCategoryLimit}
                       value={newCatColor}
                       onChange={(e) => setNewCatColor(e.target.value)}
-                      className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent"
+                      className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent disabled:cursor-not-allowed"
                     />
                   </div>
 
                   <button
                     type="submit"
-                    className="flex-1 sm:flex-initial px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-2xs transition-colors cursor-pointer whitespace-nowrap flex items-center justify-center gap-1"
+                    disabled={isAtCategoryLimit}
+                    className="flex-1 sm:flex-initial px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl shadow-2xs transition-colors cursor-pointer whitespace-nowrap flex items-center justify-center gap-1"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>{t.addButton}</span>
                   </button>
                 </div>
               </div>
+              {isAtCategoryLimit && (
+                <p className="text-2xs font-semibold text-amber-700 dark:text-amber-400">
+                  {categories.length}/{MAX_CATEGORIES}
+                </p>
+              )}
 
               {/* Preset quick color dots */}
               <div className="flex items-center gap-1.5 flex-wrap pt-1">

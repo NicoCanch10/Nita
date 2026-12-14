@@ -349,6 +349,40 @@ export function recalculateMonthFixedExpensesWithJarProtection(params: {
   );
 }
 
+export function recalculateMonthIncomeChangeWithJarProtection(params: {
+  year: number;
+  month: number;
+  previousIncome: number;
+  nextIncome: number;
+  savingsRate: number;
+  fixedExpenses: Array<{ amount?: number }>;
+  extraDaysPosition?: ExtraDaysPosition;
+  currentJarAdjustments?: Record<number, number>;
+  referenceDay?: number | null;
+}): Record<number, number> | undefined {
+  const safeSavingsRate = Number(params.savingsRate) || 0;
+  const prevIncome = Math.max(0, Number(params.previousIncome) || 0);
+  const nextIncome = Math.max(0, Number(params.nextIncome) || 0);
+  const totalFixed = (params.fixedExpenses || []).reduce(
+    (sum, item) => sum + (Number(item?.amount) || 0),
+    0
+  );
+  const prevSavings = (prevIncome * safeSavingsRate) / 100;
+  const nextSavings = (nextIncome * safeSavingsRate) / 100;
+  const prevRemaining = Math.max(0, prevIncome - totalFixed - prevSavings);
+  const nextRemaining = Math.max(0, nextIncome - totalFixed - nextSavings);
+
+  return calculateMidMonthFixedExpenseJarAdjustments(
+    params.year,
+    params.month,
+    prevRemaining,
+    nextRemaining,
+    params.extraDaysPosition || 'end',
+    params.currentJarAdjustments,
+    params.referenceDay
+  );
+}
+
 /**
  * Calculates the exact 5-jar distribution requested by the user:
  * - El mes se divide en 5 frascos:
@@ -422,15 +456,86 @@ export function calculateFiveJars(
     : [];
 
   const ranges = getMonthJarRanges(year, month, extraDaysPosition, labels);
-  const jars: Frasco[] = ranges.map(range => {
+
+  const rawEntries = ranges.map(range => {
     const spent = helperFilterAmount(variableExpenses, range.startDay, range.endDay);
     const extraIncome = helperFilterAmount(jarExtraIncomes, range.startDay, range.endDay);
     const overbudgetAdj = (jarAdjustments && jarAdjustments[range.number]) || 0;
     const fixedExpenseAdj =
       (jarAdjustments && jarAdjustments[FIXED_EXPENSE_JAR_OFFSET_KEY_BASE + range.number]) || 0;
     const jarBaseAmount = range.isExtraDaysJar ? jar1Amount : weeklyJarAmount;
-    const assignedAmount = Math.max(0, jarBaseAmount + fixedExpenseAdj + overbudgetAdj);
+    const totalAdj = fixedExpenseAdj + overbudgetAdj;
+    const rawAssigned = jarBaseAmount + totalAdj;
+    return {
+      range,
+      spent,
+      extraIncome,
+      overbudgetAdj,
+      fixedExpenseAdj,
+      jarBaseAmount,
+      totalAdj,
+      workingAssigned: rawAssigned,
+      absorbedExtraDeficit: 0,
+    };
+  });
+
+  // Water-filling cascade: if deductions push an active jar below 0, clamp it to 0
+  // and transfer the uncovered deficit to other active non-protected jars (totalAdj <= 0)
+  // that still have positive budget capacity, preserving monthly total conservation.
+  let pendingDeficit = 0;
+  for (const entry of rawEntries) {
+    if (entry.range.daysCount > 0 && entry.workingAssigned < 0) {
+      pendingDeficit += -entry.workingAssigned;
+      entry.workingAssigned = 0;
+    } else if (entry.range.daysCount <= 0) {
+      entry.workingAssigned = Math.max(0, entry.workingAssigned);
+    }
+  }
+
+  while (pendingDeficit > 1e-6) {
+    const absorbers = rawEntries.filter(
+      e => e.range.daysCount > 0 && e.workingAssigned > 1e-6 && e.totalAdj <= 1e-9
+    );
+    if (absorbers.length === 0) break;
+
+    const totalCapacity = absorbers.reduce((sum, e) => sum + e.workingAssigned, 0);
+    if (totalCapacity <= 1e-6) break;
+
+    const toDistribute = Math.min(pendingDeficit, totalCapacity);
+    let distributedThisPass = 0;
+
+    // Split evenly up to each jar's remaining capacity to mirror equal-split redistribution
+    const equalShare = toDistribute / absorbers.length;
+    let excessOverCap = 0;
+
+    for (const absorber of absorbers) {
+      if (absorber.workingAssigned >= equalShare) {
+        absorber.workingAssigned -= equalShare;
+        absorber.absorbedExtraDeficit += equalShare;
+        distributedThisPass += equalShare;
+      } else {
+        const cap = absorber.workingAssigned;
+        absorber.workingAssigned = 0;
+        absorber.absorbedExtraDeficit += cap;
+        distributedThisPass += cap;
+        excessOverCap += equalShare - cap;
+      }
+    }
+
+    pendingDeficit = Math.max(0, pendingDeficit - distributedThisPass);
+    if (distributedThisPass <= 1e-9 && excessOverCap <= 1e-9) break;
+  }
+
+  const unabsorbedDeficit = pendingDeficit > 0.005 ? pendingDeficit : 0;
+
+  const jars: Frasco[] = rawEntries.map(entry => {
+    const { range, spent, extraIncome, overbudgetAdj, jarBaseAmount } = entry;
+    const assignedAmount = Math.max(0, entry.workingAssigned);
     const availableWithExtra = assignedAmount + extraIncome;
+    const effectiveAdjustment =
+      overbudgetAdj < 0 || entry.absorbedExtraDeficit > 0
+        ? assignedAmount - jarBaseAmount - entry.fixedExpenseAdj
+        : overbudgetAdj;
 
     return {
       number: range.number,
@@ -453,7 +558,7 @@ export function calculateFiveJars(
       extraIncome,
       remaining: availableWithExtra - spent,
       isExtraDaysJar: range.isExtraDaysJar,
-      adjustment: overbudgetAdj,
+      adjustment: Math.abs(effectiveAdjustment) > 1e-6 ? effectiveAdjustment : 0,
       baseAmount: jarBaseAmount,
     };
   });
@@ -471,6 +576,7 @@ export function calculateFiveJars(
     restAmount,
     weeklyJarAmount,
     totalExtraIncome,
+    ...(unabsorbedDeficit > 0 ? { unabsorbedDeficit } : {}),
     jars,
   };
 }

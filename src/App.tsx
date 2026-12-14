@@ -21,6 +21,7 @@ import {
   calculateMonthDistribution, 
   calculateFiveJars, 
   recalculateMonthFixedExpensesWithJarProtection,
+  recalculateMonthIncomeChangeWithJarProtection,
   hasOverbudgetJarAdjustments,
   clearOverbudgetJarAdjustments,
   revertCrossMonthOverbudgetTransfer,
@@ -88,6 +89,7 @@ import {
   finalizeManualSyncStatus
 } from './utils/persistenceController';
 import { 
+  MAX_SYNCED_CATEGORIES,
   saveMonthToFirestoreSerialized,
   saveGlobalCategoriesToFirestore,
   saveExtraIncomeCategoriesToFirestore,
@@ -107,6 +109,14 @@ import {
   areMonthDataEqual,
   MonthConflictInfo
 } from './services/budgetSyncService';
+import {
+  clearPasswordResetParamsFromUrl,
+  parsePasswordResetLinkParams,
+} from './utils/authResetUrl';
+import {
+  collectChangedMonthKeys,
+  parseMonthKeyParts,
+} from './utils/monthCategorySync';
 import { 
   LayoutDashboard, 
   Receipt, 
@@ -120,7 +130,8 @@ import {
   AlertTriangle,
   Cloud,
   Smartphone,
-  RotateCcw
+  RotateCcw,
+  RefreshCw
 } from 'lucide-react';
 
 function MainApp() {
@@ -177,6 +188,7 @@ function MainApp() {
   // Interactive Onboarding tutorial modal
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
   const [showUpdateNotice, setShowUpdateNotice] = useState(false);
+  const [dismissedUpdatePrompt, setDismissedUpdatePrompt] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<{
     type: 'copy' | 'resetMonth' | 'info';
     title: string;
@@ -332,6 +344,12 @@ function MainApp() {
     forceCleanReload
   } = usePWAUpdate(language);
 
+  useEffect(() => {
+    if (!updateAvailable) {
+      setDismissedUpdatePrompt(false);
+    }
+  }, [updateAvailable]);
+
   // Track cloud synchronization status across devices
   const [isCloudSyncReady, setIsCloudSyncReady] = useState<boolean>(!user);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error' | 'offline' | 'unauthenticated'>(
@@ -396,6 +414,12 @@ function MainApp() {
   syncStatusRef.current = syncStatus;
   const isCloudSyncReadyRef = useRef(isCloudSyncReady);
   isCloudSyncReadyRef.current = isCloudSyncReady;
+  const isOnlineRef = useRef(isOnline);
+  isOnlineRef.current = isOnline;
+  const isOfflineSessionRef = useRef(isOfflineSession);
+  isOfflineSessionRef.current = isOfflineSession;
+  const isFirebaseAuthActiveRef = useRef(isFirebaseAuthActive);
+  isFirebaseAuthActiveRef.current = isFirebaseAuthActive;
 
   const verifyStorageExists = useCallback((uId?: string | null, guest?: boolean): boolean => {
     if (typeof localStorage === 'undefined') return false;
@@ -1740,7 +1764,9 @@ function MainApp() {
           lastJarAdjustmentLog: resolveOverbudgetJarAdjustmentLog({
             prevLog: m.lastJarAdjustmentLog,
             date: new Date().toISOString(),
-            exceededJarTitle: remainingJars.jars.find(j => j.number === exceededJarNumber)?.title || `Frasco ${exceededJarNumber}`,
+            exceededJarTitle:
+              remainingJars.jars.find(j => j.number === exceededJarNumber)?.title ||
+              (exceededJarNumber === 1 ? t.jarExtraDaysTitle : `${t.jarWeekPrefix} ${exceededJarNumber - 1}`),
             diff,
             transferredToNextMonth: false,
           }),
@@ -1768,7 +1794,9 @@ function MainApp() {
             lastJarAdjustmentLog: resolveOverbudgetJarAdjustmentLog({
               prevLog: currentData.lastJarAdjustmentLog,
               date: new Date().toISOString(),
-              exceededJarTitle: remainingJars.jars.find(j => j.number === exceededJarNumber)?.title || `Frasco ${exceededJarNumber}`,
+              exceededJarTitle:
+                remainingJars.jars.find(j => j.number === exceededJarNumber)?.title ||
+                (exceededJarNumber === 1 ? t.jarExtraDaysTitle : `${t.jarWeekPrefix} ${exceededJarNumber - 1}`),
               diff,
               transferredToNextMonth: true,
               nextMonthKey: nextKey,
@@ -1833,12 +1861,88 @@ function MainApp() {
     }
   };
 
+  const colorSyncDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingColorSyncMonthKeysRef = useRef<Set<string>>(new Set());
+  const pendingColorGlobalCatsRef = useRef<CategoryInfo[] | null>(null);
+
+  const syncModifiedMonthsToFirestore = useCallback(
+    (monthKeys: string[], monthsSnapshot: Record<string, MonthData>) => {
+      if (!user || monthKeys.length === 0) return;
+
+      const canSyncOnline =
+        isCloudSyncReadyRef.current &&
+        isOnlineRef.current &&
+        !isOfflineSessionRef.current &&
+        isFirebaseAuthActiveRef.current &&
+        auth.currentUser?.uid === user.uid;
+
+      const uniqueKeys = Array.from(new Set(monthKeys));
+      uniqueKeys.forEach(mKey => {
+        const updatedMonth = monthsSnapshot[mKey];
+        const parsed = parseMonthKeyParts(mKey);
+        if (!updatedMonth || !parsed) return;
+
+        const opId = generateOpId();
+        enqueuePendingMonth(user.uid, mKey, parsed.year, parsed.month, updatedMonth, opId);
+
+        if (canSyncOnline) {
+          saveMonthToFirestoreSerialized(user.uid, mKey, parsed.year, parsed.month, updatedMonth)
+            .then(() => {
+              removePendingMonthFromQueue(user.uid, mKey, opId);
+              if (canDeclareSyncedHelperRef.current()) {
+                setSyncStatus('synced');
+              }
+            })
+            .catch(() => {
+              setSyncStatus(isOnlineRef.current ? 'error' : 'offline');
+            });
+        }
+      });
+    },
+    [user?.uid]
+  );
+
+  // Flush any debounced category color changes to pending queue on unmount or identity change
+  useEffect(() => {
+    const targetUid = user?.uid;
+    return () => {
+      if (colorSyncDebounceTimerRef.current) {
+        clearTimeout(colorSyncDebounceTimerRef.current);
+        colorSyncDebounceTimerRef.current = null;
+      }
+      if (targetUid) {
+        if (pendingColorGlobalCatsRef.current) {
+          enqueuePendingCategories(targetUid, pendingColorGlobalCatsRef.current);
+          pendingColorGlobalCatsRef.current = null;
+        }
+        if (pendingColorSyncMonthKeysRef.current.size > 0) {
+          const snapshot = latestMonthsDataRef.current;
+          pendingColorSyncMonthKeysRef.current.forEach(mKey => {
+            const updatedMonth = snapshot[mKey];
+            const parsed = parseMonthKeyParts(mKey);
+            if (!updatedMonth || !parsed) return;
+            enqueuePendingMonth(targetUid, mKey, parsed.year, parsed.month, updatedMonth, generateOpId());
+          });
+          pendingColorSyncMonthKeysRef.current.clear();
+        }
+      } else {
+        pendingColorGlobalCatsRef.current = null;
+        pendingColorSyncMonthKeysRef.current.clear();
+      }
+    };
+  }, [user?.uid, isGuestMode]);
+
   const handleAddCategory = (category: CategoryInfo) => {
+    const currentGlobal = loadGlobalCategories(user?.uid, isGuestMode);
+    if (currentGlobal.some(c => c.id === category.id) || currentGlobal.length >= MAX_SYNCED_CATEGORIES) {
+      return;
+    }
+
     // Add to all months (past, current, future in state)
     const prevMap = latestMonthsDataRef.current;
     const nextMap: Record<string, MonthData> = {};
     for (const [key, mData] of Object.entries(prevMap)) {
-      if (!mData.categories.some(c => c.id === category.id)) {
+      if (!mData.categories.some(c => c.id === category.id) && mData.categories.length < MAX_SYNCED_CATEGORIES) {
         nextMap[key] = {
           ...mData,
           categories: [...mData.categories, { ...category }],
@@ -1852,20 +1956,20 @@ function MainApp() {
     setMonthsData(nextMap);
     commitBudgetSnapshot(nextMap, targetVersion);
 
-    const currentGlobal = loadGlobalCategories(user?.uid, isGuestMode);
-    if (!currentGlobal.some(c => c.id === category.id)) {
-      const updatedList = [...currentGlobal, { ...category }];
-      saveGlobalCategories(updatedList, user?.uid, isGuestMode);
-      if (user) {
-        if (isCloudSyncReady && isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
-          saveGlobalCategoriesToFirestore(user.uid, updatedList).catch(() => {
-            enqueuePendingCategories(user.uid, updatedList);
-            setSyncStatus(isOnline ? 'error' : 'offline');
-          });
-        } else {
+    const updatedList = [...currentGlobal, { ...category }];
+    saveGlobalCategories(updatedList, user?.uid, isGuestMode);
+    if (user) {
+      if (isCloudSyncReady && isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
+        saveGlobalCategoriesToFirestore(user.uid, updatedList).catch(() => {
           enqueuePendingCategories(user.uid, updatedList);
-        }
+          setSyncStatus(isOnline ? 'error' : 'offline');
+        });
+      } else {
+        enqueuePendingCategories(user.uid, updatedList);
       }
+
+      const changedMonthKeys = collectChangedMonthKeys(prevMap, nextMap);
+      syncModifiedMonthsToFirestore(changedMonthKeys, nextMap);
     }
   };
 
@@ -1903,14 +2007,42 @@ function MainApp() {
       : [...currentGlobal, { ...(activeMonthData.categories.find(c => c.id === id) || { id, label: id, color, isCustom: true }), color }];
     saveGlobalCategories(updatedGlobal, user?.uid, isGuestMode);
     if (user) {
-      if (isCloudSyncReady && isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
-        saveGlobalCategoriesToFirestore(user.uid, updatedGlobal).catch(() => {
-          enqueuePendingCategories(user.uid, updatedGlobal);
-          setSyncStatus(isOnline ? 'error' : 'offline');
-        });
-      } else {
-        enqueuePendingCategories(user.uid, updatedGlobal);
+      const changedMonthKeys = collectChangedMonthKeys(prevMap, nextMap);
+      changedMonthKeys.forEach(k => pendingColorSyncMonthKeysRef.current.add(k));
+      pendingColorGlobalCatsRef.current = updatedGlobal;
+
+      if (colorSyncDebounceTimerRef.current) {
+        clearTimeout(colorSyncDebounceTimerRef.current);
       }
+
+      colorSyncDebounceTimerRef.current = setTimeout(() => {
+        colorSyncDebounceTimerRef.current = null;
+        const globalToSync = pendingColorGlobalCatsRef.current;
+        pendingColorGlobalCatsRef.current = null;
+        const monthKeysToSync = Array.from(pendingColorSyncMonthKeysRef.current);
+        pendingColorSyncMonthKeysRef.current.clear();
+
+        if (globalToSync) {
+          const canSyncGlobalOnline =
+            isCloudSyncReadyRef.current &&
+            isOnlineRef.current &&
+            !isOfflineSessionRef.current &&
+            isFirebaseAuthActiveRef.current &&
+            auth.currentUser?.uid === user.uid;
+          if (canSyncGlobalOnline) {
+            saveGlobalCategoriesToFirestore(user.uid, globalToSync).catch(() => {
+              enqueuePendingCategories(user.uid, globalToSync);
+              setSyncStatus(isOnlineRef.current ? 'error' : 'offline');
+            });
+          } else {
+            enqueuePendingCategories(user.uid, globalToSync);
+          }
+        }
+
+        if (monthKeysToSync.length > 0) {
+          syncModifiedMonthsToFirestore(monthKeysToSync, latestMonthsDataRef.current);
+        }
+      }, 800);
     }
   };
 
@@ -1956,6 +2088,9 @@ function MainApp() {
       } else {
         enqueuePendingCategories(user.uid, updatedGlobal);
       }
+
+      const changedMonthKeys = collectChangedMonthKeys(prevMap, nextMap);
+      syncModifiedMonthsToFirestore(changedMonthKeys, nextMap);
     }
   };
 
@@ -1969,17 +2104,18 @@ function MainApp() {
     // Delete category across all months and reassign any orphaned expenses to fallbackCategory
     const prevMap = latestMonthsDataRef.current;
     const nextMap: Record<string, MonthData> = {};
-    const modifiedExpenseMonthKeys: string[] = [];
 
     for (const [key, mData] of Object.entries(prevMap)) {
+      const hasCategory = mData.categories.some(c => c.id === id);
       const hasFixedOrphan = (mData.fixedExpenses || []).some(f => f && f.category === id);
       const hasVarOrphan = (mData.variableExpenses || []).some(v => v && v.category === id);
-      if (hasFixedOrphan || hasVarOrphan) {
-        modifiedExpenseMonthKeys.push(key);
+      if (!hasCategory && !hasFixedOrphan && !hasVarOrphan) {
+        nextMap[key] = mData;
+        continue;
       }
       nextMap[key] = {
         ...mData,
-        categories: mData.categories.filter(c => c.id !== id),
+        categories: hasCategory ? mData.categories.filter(c => c.id !== id) : mData.categories,
         fixedExpenses: hasFixedOrphan
           ? mData.fixedExpenses.map(f => (f && f.category === id ? { ...f, category: fallbackCategory } : f))
           : mData.fixedExpenses,
@@ -2006,21 +2142,8 @@ function MainApp() {
         enqueuePendingCategories(user.uid, remaining);
       }
 
-      modifiedExpenseMonthKeys.forEach(mKey => {
-        const updatedMonth = nextMap[mKey];
-        if (!updatedMonth) return;
-        const [yStr, mStr] = mKey.split('-');
-        const mYear = parseInt(yStr, 10);
-        const mIdx = parseInt(mStr, 10) - 1;
-        if (isNaN(mYear) || isNaN(mIdx)) return;
-        const opId = generateOpId();
-        enqueuePendingMonth(user.uid, mKey, mYear, mIdx, updatedMonth, opId);
-        if (isCloudSyncReady && canSyncOnline) {
-          saveMonthToFirestoreSerialized(user.uid, mKey, mYear, mIdx, updatedMonth)
-            .then(() => removePendingMonthFromQueue(user.uid, mKey, opId))
-            .catch(() => {});
-        }
-      });
+      const changedMonthKeys = collectChangedMonthKeys(prevMap, nextMap);
+      syncModifiedMonthsToFirestore(changedMonthKeys, nextMap);
     }
   };
 
@@ -2043,7 +2166,7 @@ function MainApp() {
 
   const handleAddExtraIncomeCategory = (category: CategoryInfo) => {
     const currentList = extraIncomeCategoriesRef.current;
-    if (currentList.some(c => c.id === category.id)) return;
+    if (currentList.some(c => c.id === category.id) || currentList.length >= MAX_SYNCED_CATEGORIES) return;
     persistExtraIncomeCategoriesChange([...currentList, { ...category }]);
   };
 
@@ -2370,14 +2493,33 @@ function MainApp() {
 
     mutateMonthData(
       targetKey,
-      currentMonth => ({
-        ...currentMonth,
-        income:
+      currentMonth => {
+        const prevIncome = Math.max(0, Number(currentMonth.income) || 0);
+        const nextIncome =
           impactTarget === 'income'
-            ? Math.max(0, (Number(currentMonth.income) || 0) + safeAmount)
-            : currentMonth.income,
-        extraIncomes: [...(currentMonth.extraIncomes || []), newExtraIncome],
-      }),
+            ? Math.max(0, prevIncome + safeAmount)
+            : prevIncome;
+        const updatedJarAdjustments =
+          impactTarget === 'income'
+            ? recalculateMonthIncomeChangeWithJarProtection({
+                year: incYear,
+                month: incMonth - 1,
+                previousIncome: prevIncome,
+                nextIncome,
+                savingsRate: currentMonth.savingsRate ?? 0,
+                fixedExpenses: currentMonth.fixedExpenses || [],
+                extraDaysPosition: currentMonth.extraDaysPosition || 'end',
+                currentJarAdjustments: currentMonth.jarAdjustments,
+              })
+            : currentMonth.jarAdjustments;
+
+        return {
+          ...currentMonth,
+          income: nextIncome,
+          extraIncomes: [...(currentMonth.extraIncomes || []), newExtraIncome],
+          jarAdjustments: updatedJarAdjustments,
+        };
+      },
       { targetYear: incYear, targetMonth: incMonth - 1 }
     );
   };
@@ -2392,10 +2534,30 @@ function MainApp() {
         existing && existing.impactTarget === 'income'
           ? -(Number(existing.amount) || 0)
           : 0;
+      const prevIncome = Math.max(0, Number(currentMonth.income) || 0);
+      const nextIncome = Math.max(0, prevIncome + removedIncomeDelta);
+      const [kYear, kMonth] = currentKey.split('-').map(Number);
+      const targetYear = !isNaN(kYear) ? kYear : year;
+      const targetMonth = !isNaN(kMonth) ? kMonth - 1 : month;
+      const updatedJarAdjustments =
+        removedIncomeDelta !== 0
+          ? recalculateMonthIncomeChangeWithJarProtection({
+              year: targetYear,
+              month: targetMonth,
+              previousIncome: prevIncome,
+              nextIncome,
+              savingsRate: currentMonth.savingsRate ?? 0,
+              fixedExpenses: currentMonth.fixedExpenses || [],
+              extraDaysPosition: currentMonth.extraDaysPosition || 'end',
+              currentJarAdjustments: currentMonth.jarAdjustments,
+            })
+          : currentMonth.jarAdjustments;
+
       return {
         ...currentMonth,
-        income: Math.max(0, (Number(currentMonth.income) || 0) + removedIncomeDelta),
+        income: nextIncome,
         extraIncomes: (currentMonth.extraIncomes || []).filter(ei => ei.id !== id),
+        jarAdjustments: updatedJarAdjustments,
       };
     });
   };
@@ -2430,6 +2592,9 @@ function MainApp() {
         const nextImpactTarget: ExtraIncomeImpactTarget =
           updatedItem.impactTarget === 'income' ? 'income' : 'jar';
         const nextIncomeAdd = nextImpactTarget === 'income' ? (Number(updatedItem.amount) || 0) : 0;
+        const [kYear, kMonth] = currentKey.split('-').map(Number);
+        const sourceYear = !isNaN(kYear) ? kYear : year;
+        const sourceMonth = !isNaN(kMonth) ? kMonth - 1 : month;
 
         mutateMonthData(
           currentKey,
@@ -2437,24 +2602,60 @@ function MainApp() {
             const currExisting = (currentMonth.extraIncomes || []).find(ei => ei.id === id) || existing;
             const prevIncomeSub =
               currExisting.impactTarget === 'income' ? (Number(currExisting.amount) || 0) : 0;
+            const prevIncome = Math.max(0, Number(currentMonth.income) || 0);
+            const nextIncome = Math.max(0, prevIncome - prevIncomeSub);
+            const sourceJarAdjustments =
+              prevIncomeSub !== 0
+                ? recalculateMonthIncomeChangeWithJarProtection({
+                    year: sourceYear,
+                    month: sourceMonth,
+                    previousIncome: prevIncome,
+                    nextIncome,
+                    savingsRate: currentMonth.savingsRate ?? 0,
+                    fixedExpenses: currentMonth.fixedExpenses || [],
+                    extraDaysPosition: currentMonth.extraDaysPosition || 'end',
+                    currentJarAdjustments: currentMonth.jarAdjustments,
+                  })
+                : currentMonth.jarAdjustments;
+
             return {
               ...currentMonth,
-              income: Math.max(0, (Number(currentMonth.income) || 0) - prevIncomeSub),
+              income: nextIncome,
               extraIncomes: (currentMonth.extraIncomes || []).filter(ei => ei.id !== id),
+              jarAdjustments: sourceJarAdjustments,
             };
           },
           {
             alsoUpdateKey: targetKey,
             alsoYear: incYear,
             alsoMonth: incMonth - 1,
-            alsoUpdater: targetMonthData => ({
-              ...targetMonthData,
-              income: Math.max(0, (Number(targetMonthData.income) || 0) + nextIncomeAdd),
-              extraIncomes: [
-                ...(targetMonthData.extraIncomes || []).filter(ei => ei.id !== id),
-                { ...updatedItem, impactTarget: nextImpactTarget },
-              ],
-            }),
+            alsoUpdater: targetMonthData => {
+              const prevTargetIncome = Math.max(0, Number(targetMonthData.income) || 0);
+              const nextTargetIncome = Math.max(0, prevTargetIncome + nextIncomeAdd);
+              const targetJarAdjustments =
+                nextIncomeAdd !== 0
+                  ? recalculateMonthIncomeChangeWithJarProtection({
+                      year: incYear,
+                      month: incMonth - 1,
+                      previousIncome: prevTargetIncome,
+                      nextIncome: nextTargetIncome,
+                      savingsRate: targetMonthData.savingsRate ?? 0,
+                      fixedExpenses: targetMonthData.fixedExpenses || [],
+                      extraDaysPosition: targetMonthData.extraDaysPosition || 'end',
+                      currentJarAdjustments: targetMonthData.jarAdjustments,
+                    })
+                  : targetMonthData.jarAdjustments;
+
+              return {
+                ...targetMonthData,
+                income: nextTargetIncome,
+                extraIncomes: [
+                  ...(targetMonthData.extraIncomes || []).filter(ei => ei.id !== id),
+                  { ...updatedItem, impactTarget: nextImpactTarget },
+                ],
+                jarAdjustments: targetJarAdjustments,
+              };
+            },
           }
         );
         return;
@@ -2479,13 +2680,32 @@ function MainApp() {
           ? (Number(nextItem.amount) || 0)
           : 0;
       const incomeDelta = newContrib - oldContrib;
+      const prevIncome = Math.max(0, Number(currentMonth.income) || 0);
+      const nextIncome = Math.max(0, prevIncome + incomeDelta);
+      const [kYear, kMonth] = currentKey.split('-').map(Number);
+      const targetYear = !isNaN(kYear) ? kYear : year;
+      const targetMonth = !isNaN(kMonth) ? kMonth - 1 : month;
+      const updatedJarAdjustments =
+        incomeDelta !== 0
+          ? recalculateMonthIncomeChangeWithJarProtection({
+              year: targetYear,
+              month: targetMonth,
+              previousIncome: prevIncome,
+              nextIncome,
+              savingsRate: currentMonth.savingsRate ?? 0,
+              fixedExpenses: currentMonth.fixedExpenses || [],
+              extraDaysPosition: currentMonth.extraDaysPosition || 'end',
+              currentJarAdjustments: currentMonth.jarAdjustments,
+            })
+          : currentMonth.jarAdjustments;
 
       return {
         ...currentMonth,
-        income: Math.max(0, (Number(currentMonth.income) || 0) + incomeDelta),
+        income: nextIncome,
         extraIncomes: currList.map(ei =>
           ei.id === id ? { ...ei, ...sanitizedFields } : ei
         ),
+        jarAdjustments: updatedJarAdjustments,
       };
     });
   };
@@ -2538,6 +2758,23 @@ function MainApp() {
         return;
       }
 
+      const currentSnapshot = latestMonthsDataRef.current[currentKey] || activeMonthData;
+      const now = Date.now();
+      for (const f of currentSnapshot.fixedExpenses || []) {
+        const key = `${currentKey}::${f.id}`;
+        deletedFixedIdsRef.current.set(key, now);
+        pendingFixedIdsRef.current.delete(f.id);
+        pendingFixedIdsRef.current.delete(key);
+        modifiedFixedIdsRef.current.delete(f.id);
+        modifiedFixedIdsRef.current.delete(key);
+      }
+      for (const ei of currentSnapshot.extraIncomes || []) {
+        const key = `${currentKey}::${ei.id}`;
+        deletedExtraIncomeIdsRef.current.set(key, now);
+        pendingExtraIncomeIdsRef.current.delete(ei.id);
+        pendingExtraIncomeIdsRef.current.delete(key);
+      }
+
       const targetDaysInMonth = getDaysInMonth(year, month);
       const globalCategories = loadGlobalCategories(user?.uid, isGuestMode);
       const currentExtraIncomeCategories =
@@ -2545,7 +2782,7 @@ function MainApp() {
           ? extraIncomeCategoriesRef.current
           : loadExtraIncomeCategories(user?.uid, isGuestMode);
 
-      updateActiveMonth(current => {
+      const applyCopyUpdater = (current: MonthData): MonthData => {
         const copied = buildCopiedMonthFromPrevious({
           currentMonth: current,
           previousMonth: prevMonthData,
@@ -2568,7 +2805,36 @@ function MainApp() {
         }
 
         return copied;
-      });
+      };
+
+      const log = currentSnapshot.lastJarAdjustmentLog;
+      if (log?.transferredToNextMonth && log.nextMonthKey) {
+        const nextKey = log.nextMonthKey;
+        const [nYStr, nMStr] = nextKey.split('-');
+        const nY = parseInt(nYStr, 10);
+        const nM = parseInt(nMStr, 10) - 1;
+
+        mutateMonthData(
+          currentKey,
+          applyCopyUpdater,
+          {
+            alsoUpdateKey: nextKey,
+            alsoYear: nY,
+            alsoMonth: nM,
+            alsoUpdater: nextData => ({
+              ...nextData,
+              jarAdjustments: revertCrossMonthOverbudgetTransfer(
+                nY,
+                nM,
+                Number(log.diff) || 0,
+                nextData.jarAdjustments
+              ),
+            }),
+          }
+        );
+      } else {
+        updateActiveMonth(applyCopyUpdater);
+      }
       setConfirmDialog(null);
       return;
     }
@@ -2580,17 +2846,21 @@ function MainApp() {
       for (const f of currentSnapshot.fixedExpenses || []) {
         const key = `${currentKey}::${f.id}`;
         deletedFixedIdsRef.current.set(key, now);
+        pendingFixedIdsRef.current.delete(f.id);
         pendingFixedIdsRef.current.delete(key);
+        modifiedFixedIdsRef.current.delete(f.id);
         modifiedFixedIdsRef.current.delete(key);
       }
       for (const v of currentSnapshot.variableExpenses || []) {
         const key = `${currentKey}::${v.id}`;
         deletedExpenseIdsRef.current.set(key, now);
+        pendingExpenseIdsRef.current.delete(v.id);
         pendingExpenseIdsRef.current.delete(key);
       }
       for (const ei of currentSnapshot.extraIncomes || []) {
         const key = `${currentKey}::${ei.id}`;
         deletedExtraIncomeIdsRef.current.set(key, now);
+        pendingExtraIncomeIdsRef.current.delete(ei.id);
         pendingExtraIncomeIdsRef.current.delete(key);
       }
 
@@ -3390,6 +3660,37 @@ function MainApp() {
         </div>
       )}
 
+      {/* Non-destructive PWA update prompt */}
+      {updateAvailable && !dismissedUpdatePrompt && !showUpdateNotice && (
+        <div
+          data-testid="pwa-update-prompt"
+          className="fixed bottom-24 sm:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 bg-slate-900 dark:bg-slate-800 text-white border border-slate-700/80 px-4 py-3 rounded-2xl shadow-xl flex items-center gap-3 animate-in fade-in slide-in-from-bottom duration-300 sm:max-w-md"
+        >
+          <RefreshCw className={`w-5 h-5 text-blue-400 shrink-0 ${isUpdating ? 'animate-spin' : ''}`} />
+          <div className="flex-1 min-w-0 text-xs sm:text-sm font-bold leading-snug">
+            {isUpdating ? t.updatingNita : t.newVersionAvailable}
+          </div>
+          <button
+            type="button"
+            disabled={isUpdating}
+            onClick={() => void applyUpdate()}
+            className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-black transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            {t.updateNowBtn}
+          </button>
+          <button
+            type="button"
+            disabled={isUpdating}
+            onClick={() => setDismissedUpdatePrompt(true)}
+            className="p-1 hover:bg-slate-700 rounded-lg text-slate-300 cursor-pointer shrink-0 disabled:opacity-50"
+            title={t.closeModal}
+            aria-label={t.closeModal}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Auto-update toast notification */}
       {showUpdateNotice && (
         <div className="fixed bottom-24 sm:bottom-5 right-5 z-50 bg-emerald-600 text-white px-4 py-3 rounded-2xl shadow-xl flex items-center gap-3 animate-in fade-in slide-in-from-bottom duration-300 max-w-sm">
@@ -3415,6 +3716,20 @@ function MainApp() {
 function AppShell() {
   const { user, isGuestMode, loading: isAuthLoading } = useAuth();
   const shellT = getTranslations(loadSelectedLanguage(isGuestMode ? undefined : user?.uid, isGuestMode));
+  const [hasPendingResetLink, setHasPendingResetLink] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return Boolean(parsePasswordResetLinkParams(window.location.search));
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncResetLinkState = () => {
+      setHasPendingResetLink(Boolean(parsePasswordResetLinkParams(window.location.search)));
+    };
+    syncResetLinkState();
+    window.addEventListener('popstate', syncResetLinkState);
+    return () => window.removeEventListener('popstate', syncResetLinkState);
+  }, []);
 
   if (isAuthLoading) {
     return (
@@ -3431,6 +3746,18 @@ function AppShell() {
           <span>{shellT.authSecureLoginLoading}</span>
         </div>
       </div>
+    );
+  }
+
+  if (hasPendingResetLink) {
+    return (
+      <AuthScreen
+        hasActiveSession={Boolean(user || isGuestMode)}
+        onExitResetFlow={() => {
+          clearPasswordResetParamsFromUrl();
+          setHasPendingResetLink(false);
+        }}
+      />
     );
   }
 

@@ -125,6 +125,7 @@ export interface FiveJarsCalculation {
   restAmount: number; // baseAmount - jar1Amount
   weeklyJarAmount: number; // restAmount / 4
   totalExtraIncome?: number;
+  unabsorbedDeficit?: number;
   jars: Frasco[];
 }
 

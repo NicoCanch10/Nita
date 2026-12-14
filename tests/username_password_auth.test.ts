@@ -362,6 +362,22 @@ describe('NITA — Validación, Higiene Local y Auth Email/Password Nativo', () 
         expectedMatch: /política de seguridad/i,
       },
       {
+        raw: {
+          code: 'auth/firebase-app-check-token-is-invalid',
+          message: 'App Check token invalid',
+        },
+        op: 'register',
+        expectedMatch: /anti-bots/i,
+      },
+      {
+        raw: {
+          code: 'auth/invalid-recaptcha-token',
+          message: 'Invalid reCAPTCHA token',
+        },
+        op: 'signin',
+        expectedMatch: /anti-bots/i,
+      },
+      {
         raw: { code: 'auth/user-token-expired', message: 'Token expired' },
         op: 'change_password',
         expectedMatch: /expiró o fue revocada/i,

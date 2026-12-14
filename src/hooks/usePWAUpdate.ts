@@ -17,9 +17,10 @@ export function usePWAUpdate(language: string = 'es') {
   const [lastCheckMessageKey, setLastCheckMessageKey] = useState<PWAUpdateMessageKey | null>(null);
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
   const hasCheckedRef = useRef(false);
+  const userInitiatedUpdateRef = useRef(false);
   const lastCheckMessage = lastCheckMessageKey ? getTranslations(language)[lastCheckMessageKey] : null;
 
-  // Helper to reliably wipe stale CacheStorage on mobile
+  // Helper to wipe CacheStorage only when user triggers emergency clean reload
   const clearAppCaches = async () => {
     try {
       if ('caches' in window) {
@@ -31,30 +32,41 @@ export function usePWAUpdate(language: string = 'es') {
     }
   };
 
-  // Helper to perform a guaranteed fresh reload bypassing mobile disk cache
-  const forceFreshReload = () => {
-    sessionStorage.setItem('nita_updated_notice', 'true');
-    const url = new URL(window.location.href);
-    url.searchParams.set('t', Date.now().toString());
-    window.location.replace(url.toString());
+  // Helper to strip legacy `?t=` cache-busting query params and reload cleanly
+  const performCleanReload = () => {
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('t')) {
+        url.searchParams.delete('t');
+        const nextSearch = url.searchParams.toString();
+        const cleanUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash || ''}`;
+        window.history.replaceState({}, document.title, cleanUrl);
+      }
+    } catch {
+      // Ignore URL normalization errors in non-standard environments
+    }
+    window.location.reload();
   };
 
-  // Function to check if a new build/version is published on the server
-  const checkServerVersion = useCallback(async (registration?: ServiceWorkerRegistration | null, isManual: boolean = false) => {
+  // Function to check if a new build/version is published on the server (prompt-first, non-destructive)
+  const checkServerVersion = useCallback(async (registration?: ServiceWorkerRegistration | null) => {
     try {
-      // 1. If Service Worker registration is present, ask it to check for updates
-      const reg = registration || registrationRef.current || (await navigator.serviceWorker?.getRegistration?.().catch(() => null));
+      // 1. If Service Worker registration is present, ask it to check for updates silently
+      const reg =
+        registration ||
+        registrationRef.current ||
+        (await navigator.serviceWorker?.getRegistration?.().catch(() => null));
       if (reg) {
         registrationRef.current = reg;
         reg.update().catch(() => {});
         if (reg.waiting) {
-          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
           setUpdateAvailable(true);
+          setLastCheckMessageKey((prev) => prev || 'pwaUpdateReady');
           return true;
         }
       }
 
-      // 2. Fetch the light version manifest bypassing all caches
+      // 2. Fetch the light version manifest bypassing browser disk cache
       const response = await fetch(`/version.json?t=${Date.now()}`, {
         cache: 'no-store',
         headers: {
@@ -71,32 +83,10 @@ export function usePWAUpdate(language: string = 'es') {
         const hasNewBuildId = Boolean(data.version && currentBuildId && data.version !== currentBuildId);
         const hasNewAppVersion = Boolean(data.appVersion && currentAppVersion && data.appVersion !== currentAppVersion);
 
-        // If the server has a different build or appVersion published than what is currently running
+        // Notify UI non-destructively instead of wiping caches or reloading mid-session
         if (hasNewBuildId || hasNewAppVersion) {
           setUpdateAvailable(true);
-
-          if (isManual) {
-            return true;
-          }
-
-          // Automatic background check
-          const lastReloadedVersion = sessionStorage.getItem('nita_last_reload_version');
-          if (lastReloadedVersion !== data.version) {
-            sessionStorage.setItem('nita_last_reload_version', data.version);
-            sessionStorage.setItem('nita_updated_notice', 'true');
-
-            // Force service worker update and skip waiting
-            if (reg?.waiting) {
-              reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-            }
-
-            await clearAppCaches();
-
-            setTimeout(() => {
-              forceFreshReload();
-            }, 300);
-            return true;
-          }
+          setLastCheckMessageKey((prev) => prev || 'pwaUpdateFound');
           return true;
         }
       }
@@ -107,27 +97,51 @@ export function usePWAUpdate(language: string = 'es') {
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    // Remove any lingering `?t=` query parameter from previous force-reload navigations
+    try {
+      const currentUrl = new URL(window.location.href);
+      if (currentUrl.searchParams.has('t')) {
+        currentUrl.searchParams.delete('t');
+        const nextSearch = currentUrl.searchParams.toString();
+        const cleanUrl = `${currentUrl.pathname}${nextSearch ? `?${nextSearch}` : ''}${currentUrl.hash || ''}`;
+        window.history.replaceState({}, document.title, cleanUrl);
+      }
+    } catch {
+      // Ignore
+    }
+
+    if (!('serviceWorker' in navigator)) {
       return;
     }
 
     let isReloading = false;
-    const triggerAutoReload = async () => {
+    const handleControllerChange = () => {
+      if (!userInitiatedUpdateRef.current) {
+        // A background worker activated (e.g. skipWaiting on new build); prompt user cleanly instead of interrupting active work
+        setUpdateAvailable(true);
+        setLastCheckMessageKey((prev) => prev || 'pwaUpdateReady');
+        return;
+      }
+
       if (!isReloading) {
         isReloading = true;
-        await clearAppCaches();
-        forceFreshReload();
+        sessionStorage.setItem('nita_updated_notice', 'true');
+        performCleanReload();
       }
     };
 
-    // When the new Service Worker activates and takes control, reload automatically
-    navigator.serviceWorker.addEventListener('controllerchange', triggerAutoReload);
+    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
 
-    // Register Service Worker with autoUpdate via VitePWA
+    // Register Service Worker: prompt user when an update is ready instead of auto-wiping caches/reloading
     const updateSW = registerSW({
       immediate: true,
       onNeedReload() {
-        triggerAutoReload();
+        setUpdateAvailable(true);
+        setLastCheckMessageKey((prev) => prev || 'pwaUpdateReady');
       },
       onRegisteredSW(_swScriptUrl, registration) {
         if (registration) {
@@ -136,13 +150,13 @@ export function usePWAUpdate(language: string = 'es') {
           // Check immediately upon opening the application
           if (!hasCheckedRef.current) {
             hasCheckedRef.current = true;
-            checkServerVersion(registration);
+            void checkServerVersion(registration);
           }
 
-          // If a new worker is waiting, activate immediately
+          // If a new worker is already waiting, expose prompt to user
           if (registration.waiting) {
             setUpdateAvailable(true);
-            registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+            setLastCheckMessageKey((prev) => prev || 'pwaUpdateReady');
           }
 
           // Listen for new service worker installation
@@ -150,9 +164,9 @@ export function usePWAUpdate(language: string = 'es') {
             const newWorker = registration.installing;
             if (newWorker) {
               newWorker.addEventListener('statechange', () => {
-                if (newWorker.state === 'installed') {
+                if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
                   setUpdateAvailable(true);
-                  newWorker.postMessage({ type: 'SKIP_WAITING' });
+                  setLastCheckMessageKey((prev) => prev || 'pwaUpdateReady');
                 }
               });
             }
@@ -164,23 +178,23 @@ export function usePWAUpdate(language: string = 'es') {
       },
     });
 
-    // Automatically check for updates whenever the user opens or returns to the application
+    // Silently check for updates when the user opens or returns to the application
     const handleAppResume = () => {
       if (document.visibilityState === 'visible') {
-        checkServerVersion(registrationRef.current);
+        void checkServerVersion(registrationRef.current);
       }
     };
 
     const handleWindowFocus = () => {
-      checkServerVersion(registrationRef.current);
+      void checkServerVersion(registrationRef.current);
     };
 
     const handlePageShow = () => {
-      checkServerVersion(registrationRef.current);
+      void checkServerVersion(registrationRef.current);
     };
 
     const handleOnline = () => {
-      checkServerVersion(registrationRef.current);
+      void checkServerVersion(registrationRef.current);
     };
 
     document.addEventListener('visibilitychange', handleAppResume);
@@ -188,14 +202,14 @@ export function usePWAUpdate(language: string = 'es') {
     window.addEventListener('pageshow', handlePageShow);
     window.addEventListener('online', handleOnline);
 
-    // Periodic check every 3 minutes while the app remains open
+    // Periodic silent check every 3 minutes while the app remains open
     const interval = setInterval(() => {
-      checkServerVersion(registrationRef.current);
+      void checkServerVersion(registrationRef.current);
     }, 3 * 60 * 1000);
 
     // Also run an immediate check on startup in case onRegisteredSW is delayed
     const startupTimeout = setTimeout(() => {
-      checkServerVersion();
+      void checkServerVersion();
     }, 1200);
 
     return () => {
@@ -205,7 +219,7 @@ export function usePWAUpdate(language: string = 'es') {
       window.removeEventListener('focus', handleWindowFocus);
       window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('online', handleOnline);
-      navigator.serviceWorker.removeEventListener('controllerchange', triggerAutoReload);
+      navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
       void updateSW;
     };
   }, [checkServerVersion]);
@@ -250,7 +264,7 @@ export function usePWAUpdate(language: string = 'es') {
       }
 
       // Check server version manifest directly
-      const hasNewVersion = await checkServerVersion(reg, true);
+      const hasNewVersion = await checkServerVersion(reg);
       if (hasNewVersion) {
         setUpdateAvailable(true);
         setLastCheckMessageKey('pwaUpdateFound');
@@ -264,48 +278,44 @@ export function usePWAUpdate(language: string = 'es') {
     }
   }, [checkServerVersion]);
 
-  // Apply update action: resilient on mobile devices with fallback reload
+  // Apply update action when explicitly requested by user, preserving offline Workbox caches
   const applyUpdate = useCallback(async () => {
     if (typeof window === 'undefined') return;
 
+    userInitiatedUpdateRef.current = true;
     setIsUpdating(true);
     setLastCheckMessageKey('pwaUpdatingProgress');
+    sessionStorage.setItem('nita_updated_notice', 'true');
 
     try {
       sessionStorage.removeItem('nita_last_reload_version');
 
-      // 1. Post skip waiting to any registered service workers
       if ('serviceWorker' in navigator) {
         try {
           const reg = registrationRef.current || (await navigator.serviceWorker.getRegistration().catch(() => null));
           if (reg?.waiting) {
             reg.waiting.postMessage({ type: 'SKIP_WAITING' });
           }
-          if (navigator.serviceWorker.controller) {
-            navigator.serviceWorker.controller.postMessage({ type: 'SKIP_WAITING' });
-          }
         } catch (swErr) {
           console.warn('[NITA PWA] SW skip waiting note:', swErr);
         }
       }
 
-      // 2. Clear caches so mobile browser loads fresh assets
-      await clearAppCaches();
-
-      // 3. Guaranteed fallback reload for mobile (Safari iOS / Android standalone)
       setTimeout(() => {
-        forceFreshReload();
-      }, 350);
+        performCleanReload();
+      }, 300);
     } catch (err) {
-      console.warn('[NITA PWA] Force reload fallback:', err);
-      forceFreshReload();
+      console.warn('[NITA PWA] Clean reload fallback:', err);
+      performCleanReload();
     }
   }, []);
 
-  // Emergency clean reload for mobile devices experiencing persistent cache locks
+  // Emergency clean reload strictly on explicit user action for persistent cache locks
   const forceCleanReload = useCallback(async () => {
+    userInitiatedUpdateRef.current = true;
     setIsUpdating(true);
     setLastCheckMessageKey('pwaClearingCache');
+    sessionStorage.setItem('nita_updated_notice', 'true');
 
     try {
       if ('serviceWorker' in navigator) {
@@ -319,7 +329,7 @@ export function usePWAUpdate(language: string = 'es') {
     }
 
     setTimeout(() => {
-      forceFreshReload();
+      performCleanReload();
     }, 250);
   }, []);
 
