@@ -4,6 +4,7 @@ import {
   getDoc, 
   getDocFromServer,
   getDocs, 
+  getDocsFromServer,
   collection, 
   onSnapshot, 
   Timestamp,
@@ -301,7 +302,7 @@ export function cleanJarAdjustmentLog(
 function sanitizeEntityId(rawId: unknown, prefix: string): string {
   const trimmed = typeof rawId === 'string' ? rawId.trim() : '';
   if (trimmed) return trimmed.slice(0, 64);
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`.slice(0, 64);
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`.slice(0, 64);
 }
 
 /**
@@ -366,6 +367,14 @@ export function cleanExtraIncome(incomeItem: ExtraIncome | Record<string, any>):
 
   const impactTarget: ExtraIncomeImpactTarget =
     incomeItem.impactTarget === 'income' ? 'income' : 'jar';
+  const rawJarNum = Number((incomeItem as any).targetJarNumber);
+  const targetJarNumber =
+    impactTarget === 'jar' &&
+    Number.isInteger(rawJarNum) &&
+    rawJarNum >= 1 &&
+    rawJarNum <= 5
+      ? rawJarNum
+      : undefined;
 
   return {
     id: sanitizeEntityId(incomeItem.id, 'ei'),
@@ -374,6 +383,7 @@ export function cleanExtraIncome(incomeItem: ExtraIncome | Record<string, any>):
     amount: toSafeNonNegativeNumber(incomeItem.amount),
     category: String(incomeItem.category || 'extra_interest').slice(0, 64),
     impactTarget,
+    ...(targetJarNumber !== undefined ? { targetJarNumber } : {}),
   };
 }
 
@@ -445,7 +455,7 @@ export function buildMonthFirestorePayload(params: {
 export function parseFixedExpenses(raw: unknown): FixedExpense[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((e: any) => ({
-    id: String(e.id || `f_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`),
+    id: String(e.id || `f_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
     name: String(e.name || ''),
     amount: toSafeNonNegativeNumber(e.amount),
     category: String(e.category || 'other'),
@@ -463,7 +473,7 @@ export function parseVariableExpenses(raw: unknown): VariableExpense[] {
     const rawDate = String(v.date || '');
     const normalized = rawDate ? normalizeIsoDateToMonthBounds(rawDate) : null;
     return {
-      id: String(v.id || `v_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`),
+      id: String(v.id || `v_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
       date: normalized || rawDate,
       description: String(v.description || ''),
       amount: toSafeNonNegativeNumber(v.amount),
@@ -477,13 +487,23 @@ export function parseExtraIncomes(raw: unknown): ExtraIncome[] {
   return raw.map((ei: any) => {
     const rawDate = String(ei.date || '');
     const normalized = rawDate ? normalizeIsoDateToMonthBounds(rawDate) : null;
+    const impactTarget: ExtraIncomeImpactTarget = ei.impactTarget === 'income' ? 'income' : 'jar';
+    const rawJarNum = Number(ei.targetJarNumber);
+    const targetJarNumber =
+      impactTarget === 'jar' &&
+      Number.isInteger(rawJarNum) &&
+      rawJarNum >= 1 &&
+      rawJarNum <= 5
+        ? rawJarNum
+        : undefined;
     return {
-      id: String(ei.id || `ei_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`),
+      id: String(ei.id || `ei_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
       date: normalized || rawDate,
       description: String(ei.description || ''),
       amount: toSafeNonNegativeNumber(ei.amount),
       category: String(ei.category || 'extra_interest'),
-      impactTarget: ei.impactTarget === 'income' ? 'income' : 'jar',
+      impactTarget,
+      ...(targetJarNumber !== undefined ? { targetJarNumber } : {}),
     };
   });
 }
@@ -577,12 +597,17 @@ export function areMonthDataEqual(a: MonthData | null | undefined, b: MonthData 
   for (const ae of aExtra) {
     const be = bExtra.find(ei => ei.id === ae.id);
     if (!be) return false;
+    const aTarget = ae.impactTarget ?? 'jar';
+    const bTarget = be.impactTarget ?? 'jar';
+    const aJar = aTarget === 'jar' && Number.isInteger(Number(ae.targetJarNumber)) ? Number(ae.targetJarNumber) : null;
+    const bJar = bTarget === 'jar' && Number.isInteger(Number(be.targetJarNumber)) ? Number(be.targetJarNumber) : null;
     if (
       ae.date !== be.date ||
       ae.description !== be.description ||
       Number(ae.amount || 0) !== Number(be.amount || 0) ||
       ae.category !== be.category ||
-      (ae.impactTarget ?? 'jar') !== (be.impactTarget ?? 'jar')
+      aTarget !== bTarget ||
+      aJar !== bJar
     ) {
       return false;
     }
@@ -615,6 +640,295 @@ export function areMonthDataEqual(a: MonthData | null | undefined, b: MonthData 
   }
 
   return true;
+}
+
+export interface MergeQueuedMonthParams {
+  monthKey: string;
+  localData: MonthData;
+  remoteData: MonthData;
+  pendingExpenseIds?: Set<string>;
+  pendingFixedIds?: Set<string>;
+  pendingExtraIncomeIds?: Set<string>;
+  deletedExpenseIds?: Map<string, number>;
+  deletedFixedIds?: Map<string, number>;
+  deletedExtraIncomeIds?: Map<string, number>;
+  modifiedFixedIds?: Map<string, number>;
+  isMonthInQueue?: boolean;
+  now?: number;
+}
+
+/**
+ * Merges a locally queued/pending MonthData with a server-confirmed remote MonthData
+ * without losing additions from either device while honoring active deletion tombstones
+ * and preserving the server's immutable createdAt timestamp.
+ */
+export function mergeQueuedMonthWithRemote(params: MergeQueuedMonthParams): MonthData {
+  const {
+    monthKey,
+    localData,
+    remoteData,
+    pendingExpenseIds,
+    pendingFixedIds,
+    pendingExtraIncomeIds,
+    deletedExpenseIds,
+    deletedFixedIds,
+    deletedExtraIncomeIds,
+    modifiedFixedIds,
+    isMonthInQueue = true,
+    now = Date.now(),
+  } = params;
+
+  const getTombstoneEntry = (
+    map: Map<string, number> | undefined,
+    id: string
+  ): { key: string; deletedAt: number } | null => {
+    if (!map) return null;
+    const scopedKey = `${monthKey}::${id}`;
+    const scopedTs = map.get(scopedKey);
+    if (scopedTs !== undefined) return { key: scopedKey, deletedAt: scopedTs };
+    const bareTs = map.get(id);
+    if (bareTs !== undefined) return { key: id, deletedAt: bareTs };
+    return null;
+  };
+  const hasTombstoneEntry = (map: Map<string, number> | undefined, id: string): boolean =>
+    Boolean(map && (map.has(`${monthKey}::${id}`) || map.has(id)));
+
+  const cleanRemoteFixed = (remoteData.fixedExpenses || []).filter(e => {
+    const entry = getTombstoneEntry(deletedFixedIds, e.id);
+    if (!entry) return true;
+    if (now - entry.deletedAt < 60000) return false;
+    deletedFixedIds?.delete(entry.key);
+    return true;
+  });
+
+  const cleanRemoteVar = (remoteData.variableExpenses || []).filter(e => {
+    const entry = getTombstoneEntry(deletedExpenseIds, e.id);
+    if (!entry) return true;
+    if (now - entry.deletedAt < 60000) return false;
+    deletedExpenseIds?.delete(entry.key);
+    return true;
+  });
+
+  const cleanRemoteExtraInc = (remoteData.extraIncomes || []).filter(e => {
+    const entry = getTombstoneEntry(deletedExtraIncomeIds, e.id);
+    if (!entry) return true;
+    if (now - entry.deletedAt < 60000) return false;
+    deletedExtraIncomeIds?.delete(entry.key);
+    return true;
+  });
+
+  const cleanRemoteFixIds = new Set(cleanRemoteFixed.map(e => e.id));
+  const pendingFixExpenses = (localData.fixedExpenses || []).filter(
+    e =>
+      (Boolean(pendingFixedIds?.has(e.id)) || isMonthInQueue) &&
+      !cleanRemoteFixIds.has(e.id) &&
+      !hasTombstoneEntry(deletedFixedIds, e.id)
+  );
+  cleanRemoteFixed.forEach(e => pendingFixedIds?.delete(e.id));
+
+  const reconciledFixed = cleanRemoteFixed.map(rExp => {
+    const modifiedAt = modifiedFixedIds?.get(rExp.id);
+    const localExp = (localData.fixedExpenses || []).find(l => l.id === rExp.id);
+    if (localExp && (isMonthInQueue || (modifiedAt && now - modifiedAt < 60000))) {
+      return localExp;
+    }
+    return rExp;
+  });
+
+  const cleanRemoteVarIds = new Set(cleanRemoteVar.map(e => e.id));
+  const pendingVarExpenses = (localData.variableExpenses || []).filter(
+    e =>
+      (Boolean(pendingExpenseIds?.has(e.id)) || isMonthInQueue) &&
+      !cleanRemoteVarIds.has(e.id) &&
+      !hasTombstoneEntry(deletedExpenseIds, e.id)
+  );
+  const reconciledVar = cleanRemoteVar.map(rExp => {
+    const localExp = (localData.variableExpenses || []).find(l => l.id === rExp.id);
+    if (localExp && (isMonthInQueue || pendingExpenseIds?.has(rExp.id))) {
+      return localExp;
+    }
+    return rExp;
+  });
+  cleanRemoteVar.forEach(e => pendingExpenseIds?.delete(e.id));
+
+  const cleanRemoteExtraIncIds = new Set(cleanRemoteExtraInc.map(e => e.id));
+  const pendingExtraInc = (localData.extraIncomes || []).filter(
+    e =>
+      (Boolean(pendingExtraIncomeIds?.has(e.id)) || isMonthInQueue) &&
+      !cleanRemoteExtraIncIds.has(e.id) &&
+      !hasTombstoneEntry(deletedExtraIncomeIds, e.id)
+  );
+  const reconciledExtraInc = cleanRemoteExtraInc.map(rExp => {
+    const localExp = (localData.extraIncomes || []).find(l => l.id === rExp.id);
+    if (localExp && (isMonthInQueue || pendingExtraIncomeIds?.has(rExp.id))) {
+      return localExp;
+    }
+    return rExp;
+  });
+  cleanRemoteExtraInc.forEach(e => pendingExtraIncomeIds?.delete(e.id));
+
+  const preservedCreatedAt =
+    sanitizeMonthCreatedAt(remoteData.createdAt) ?? sanitizeMonthCreatedAt(localData.createdAt);
+
+  return {
+    income: toSafeNonNegativeNumber(localData.income),
+    savingsRate: Math.min(100, toSafeNonNegativeNumber(localData.savingsRate)),
+    extraDaysPosition: localData.extraDaysPosition === 'start' ? 'start' : 'end',
+    categories: Array.isArray(localData.categories)
+      ? localData.categories.map(cleanCategory)
+      : (remoteData.categories || []).map(cleanCategory),
+    variableExpenses: [...reconciledVar, ...pendingVarExpenses],
+    fixedExpenses: [...reconciledFixed, ...pendingFixExpenses],
+    extraIncomes: [...reconciledExtraInc, ...pendingExtraInc],
+    jarAdjustments: sanitizeJarAdjustments(localData.jarAdjustments),
+    lastJarAdjustmentLog: localData.lastJarAdjustmentLog
+      ? (cleanJarAdjustmentLog(localData.lastJarAdjustmentLog) ?? undefined)
+      : undefined,
+    ...(preservedCreatedAt ? { createdAt: preservedCreatedAt } : {}),
+  };
+}
+
+export interface ReconcileManualSyncMonthsParams {
+  remoteMonths: Record<string, MonthData>;
+  localMonths: Record<string, MonthData>;
+  queuedMonths?: Record<string, MonthData>;
+  activeConflicts: Record<string, MonthConflictInfo>;
+  pendingMonthKeys: Set<string>;
+  dirtyMonthKeys?: Set<string>;
+  pendingExpenseIds?: Set<string>;
+  pendingFixedIds?: Set<string>;
+  pendingExtraIncomeIds?: Set<string>;
+  deletedExpenseIds?: Map<string, number>;
+  deletedFixedIds?: Map<string, number>;
+  deletedExtraIncomeIds?: Map<string, number>;
+  modifiedFixedIds?: Map<string, number>;
+  now?: number;
+}
+
+export interface ReconcileManualSyncMonthsResult {
+  mergedMonths: Record<string, MonthData>;
+  monthsToUpload: Record<string, MonthData>;
+  updatedConflicts: Record<string, MonthConflictInfo>;
+}
+
+/**
+ * Pure pull-first reconciliation for manual sync:
+ * 1. Starts from server-fetched `remoteMonths` as the authoritative cloud baseline.
+ * 2. Protects unresolved conflicts without uploading them automatically.
+ * 3. For months with pending queue items or confirmed local financial edits (`dirtyMonthKeys`),
+ *    merges local additions with `remoteMonths[mKey]` via `mergeQueuedMonthWithRemote` and
+ *    marks only changed/missing months in `monthsToUpload`.
+ * 4. For untouched clean months (`!pending && !dirty`), adopts `remoteMonths[mKey]` directly
+ *    and NEVER overwrites newer cloud records with stale local caches.
+ * 5. Only uploads unqueued local months if Firestore has no record of them and they contain
+ *    real user content.
+ */
+export function reconcileManualSyncMonths(
+  params: ReconcileManualSyncMonthsParams
+): ReconcileManualSyncMonthsResult {
+  const {
+    remoteMonths,
+    localMonths,
+    queuedMonths = {},
+    activeConflicts,
+    pendingMonthKeys,
+    dirtyMonthKeys = new Set<string>(),
+    pendingExpenseIds,
+    pendingFixedIds,
+    pendingExtraIncomeIds,
+    deletedExpenseIds,
+    deletedFixedIds,
+    deletedExtraIncomeIds,
+    modifiedFixedIds,
+    now = Date.now(),
+  } = params;
+
+  const mergedMonths: Record<string, MonthData> = { ...remoteMonths };
+  const monthsToUpload: Record<string, MonthData> = {};
+  const updatedConflicts: Record<string, MonthConflictInfo> = { ...activeConflicts };
+
+  const allKeys = new Set<string>([
+    ...Object.keys(remoteMonths),
+    ...Object.keys(localMonths),
+    ...Object.keys(queuedMonths),
+    ...Array.from(pendingMonthKeys),
+  ]);
+
+  for (const mKey of allKeys) {
+    const remoteMonth = remoteMonths[mKey];
+    const localMonth = localMonths[mKey] ?? queuedMonths[mKey];
+
+    // 1. Respect existing unresolved conflicts without blind overwrite in either direction
+    if (updatedConflicts[mKey]) {
+      if (!hasRealUserContent(updatedConflicts[mKey].local)) {
+        delete updatedConflicts[mKey];
+      } else {
+        mergedMonths[mKey] = localMonth || updatedConflicts[mKey].local;
+        if (remoteMonth && updatedConflicts[mKey].remote !== remoteMonth) {
+          updatedConflicts[mKey] = {
+            ...updatedConflicts[mKey],
+            remote: remoteMonth,
+          };
+        }
+        continue;
+      }
+    }
+
+    const hasPendingLocalChanges = pendingMonthKeys.has(mKey) || dirtyMonthKeys.has(mKey);
+
+    if (hasPendingLocalChanges) {
+      const candidateLocal = localMonths[mKey] || queuedMonths[mKey];
+      if (!candidateLocal) {
+        if (remoteMonth) {
+          mergedMonths[mKey] = remoteMonth;
+        }
+        continue;
+      }
+
+      if (remoteMonth) {
+        const merged = mergeQueuedMonthWithRemote({
+          monthKey: mKey,
+          localData: candidateLocal,
+          remoteData: remoteMonth,
+          pendingExpenseIds,
+          pendingFixedIds,
+          pendingExtraIncomeIds,
+          deletedExpenseIds,
+          deletedFixedIds,
+          deletedExtraIncomeIds,
+          modifiedFixedIds,
+          isMonthInQueue: true,
+          now,
+        });
+        mergedMonths[mKey] = merged;
+        if (!areMonthDataEqual(merged, remoteMonth)) {
+          monthsToUpload[mKey] = merged;
+        }
+      } else {
+        mergedMonths[mKey] = candidateLocal;
+        if (hasRealUserContent(candidateLocal)) {
+          monthsToUpload[mKey] = candidateLocal;
+        }
+      }
+      continue;
+    }
+
+    // No local pending changes for this month: cloud is authoritative when present
+    if (remoteMonth) {
+      mergedMonths[mKey] = remoteMonth;
+    } else if (localMonth) {
+      mergedMonths[mKey] = localMonth;
+      if (hasRealUserContent(localMonth)) {
+        monthsToUpload[mKey] = localMonth;
+      }
+    }
+  }
+
+  return {
+    mergedMonths,
+    monthsToUpload,
+    updatedConflicts,
+  };
 }
 
 /**
@@ -748,89 +1062,20 @@ export function processRemoteMonthsSnapshot(
       continue;
     }
 
-    const getTombstoneEntry = (map: Map<string, number>, id: string): { key: string; deletedAt: number } | null => {
-      const scopedKey = `${mKey}::${id}`;
-      const scopedTs = map.get(scopedKey);
-      if (scopedTs !== undefined) return { key: scopedKey, deletedAt: scopedTs };
-      const bareTs = map.get(id);
-      if (bareTs !== undefined) return { key: id, deletedAt: bareTs };
-      return null;
-    };
-    const hasTombstoneEntry = (map: Map<string, number>, id: string): boolean =>
-      map.has(`${mKey}::${id}`) || map.has(id);
-
-    // Preservar datos locales únicamente cuando exista una operación local pendiente de envío
-    const cleanRemoteFixed = (remoteData.fixedExpenses || []).filter(e => {
-      const entry = getTombstoneEntry(deletedFixedIds, e.id);
-      if (!entry) return true;
-      if (now - entry.deletedAt < 60000) return false;
-      deletedFixedIds.delete(entry.key);
-      return true;
+    updatedMonths[mKey] = mergeQueuedMonthWithRemote({
+      monthKey: mKey,
+      localData,
+      remoteData,
+      pendingExpenseIds,
+      pendingFixedIds,
+      pendingExtraIncomeIds,
+      deletedExpenseIds,
+      deletedFixedIds,
+      deletedExtraIncomeIds,
+      modifiedFixedIds,
+      isMonthInQueue,
+      now,
     });
-
-    const cleanRemoteVar = (remoteData.variableExpenses || []).filter(e => {
-      const entry = getTombstoneEntry(deletedExpenseIds, e.id);
-      if (!entry) return true;
-      if (now - entry.deletedAt < 60000) return false;
-      deletedExpenseIds.delete(entry.key);
-      return true;
-    });
-
-    const cleanRemoteExtraInc = (remoteData.extraIncomes || []).filter(e => {
-      if (!deletedExtraIncomeIds) return true;
-      const entry = getTombstoneEntry(deletedExtraIncomeIds, e.id);
-      if (!entry) return true;
-      if (now - entry.deletedAt < 60000) return false;
-      deletedExtraIncomeIds.delete(entry.key);
-      return true;
-    });
-
-    const cleanRemoteFixIds = new Set(cleanRemoteFixed.map(e => e.id));
-    const pendingFixExpenses = (localData.fixedExpenses || []).filter(
-      e => (pendingFixedIds.has(e.id) || isMonthInQueue) && !cleanRemoteFixIds.has(e.id) && !hasTombstoneEntry(deletedFixedIds, e.id)
-    );
-    cleanRemoteFixed.forEach(e => pendingFixedIds.delete(e.id));
-
-    const reconciledFixed = cleanRemoteFixed.map(rExp => {
-      const modifiedAt = modifiedFixedIds?.get(rExp.id);
-      const localExp = (localData.fixedExpenses || []).find(l => l.id === rExp.id);
-      if (localExp && (isMonthInQueue || (modifiedAt && (now - modifiedAt < 60000)))) {
-        return localExp;
-      }
-      return rExp;
-    });
-
-    const cleanRemoteVarIds = new Set(cleanRemoteVar.map(e => e.id));
-    const pendingVarExpenses = (localData.variableExpenses || []).filter(
-      e => (pendingExpenseIds.has(e.id) || isMonthInQueue) && !cleanRemoteVarIds.has(e.id) && !hasTombstoneEntry(deletedExpenseIds, e.id)
-    );
-    cleanRemoteVar.forEach(e => pendingExpenseIds.delete(e.id));
-
-    const cleanRemoteExtraIncIds = new Set(cleanRemoteExtraInc.map(e => e.id));
-    const pendingExtraInc = (localData.extraIncomes || []).filter(
-      e =>
-        (Boolean(pendingExtraIncomeIds?.has(e.id)) || isMonthInQueue) &&
-        !cleanRemoteExtraIncIds.has(e.id) &&
-        (!deletedExtraIncomeIds || !hasTombstoneEntry(deletedExtraIncomeIds, e.id))
-    );
-    cleanRemoteExtraInc.forEach(e => pendingExtraIncomeIds?.delete(e.id));
-
-    const preservedCreatedAt =
-      sanitizeMonthCreatedAt(remoteData.createdAt) ?? sanitizeMonthCreatedAt(localData.createdAt);
-    updatedMonths[mKey] = {
-      income: toSafeNonNegativeNumber(localData.income),
-      savingsRate: Math.min(100, toSafeNonNegativeNumber(localData.savingsRate)),
-      extraDaysPosition: localData.extraDaysPosition === 'start' ? 'start' : 'end',
-      categories: Array.isArray(localData.categories)
-        ? localData.categories.map(cleanCategory)
-        : (remoteData.categories || []).map(cleanCategory),
-      variableExpenses: [...cleanRemoteVar, ...pendingVarExpenses],
-      fixedExpenses: [...reconciledFixed, ...pendingFixExpenses],
-      extraIncomes: [...cleanRemoteExtraInc, ...pendingExtraInc],
-      jarAdjustments: sanitizeJarAdjustments(localData.jarAdjustments),
-      lastJarAdjustmentLog: localData.lastJarAdjustmentLog ? (cleanJarAdjustmentLog(localData.lastJarAdjustmentLog) ?? undefined) : undefined,
-      ...(preservedCreatedAt ? { createdAt: preservedCreatedAt } : {}),
-    };
   }
 
   return {
@@ -842,14 +1087,25 @@ export function processRemoteMonthsSnapshot(
 
 /**
  * Direct fetch of all months from Google Firestore for a user.
+ * Prefers server reads (`getDocsFromServer`) when online to avoid stale local IndexedDB cache reads.
  * Used for instant on-demand and foreground multi-device synchronization.
  */
-export async function fetchMonthsFromFirestore(userId: string): Promise<Record<string, MonthData>> {
+export async function fetchMonthsFromFirestore(
+  userId: string,
+  options?: { fromServer?: boolean }
+): Promise<Record<string, MonthData>> {
   verifyUserAuthorization(userId);
   const monthsColRef = collection(db, 'users', userId, 'months');
   const remoteMonths: Record<string, MonthData> = {};
+  const useServerRead =
+    options?.fromServer !== false &&
+    typeof getDocsFromServer === 'function' &&
+    (typeof navigator === 'undefined' || navigator.onLine !== false);
   try {
-    const monthsSnap = await withTimeout(getDocs(monthsColRef), 25000);
+    const monthsSnap = await withTimeout(
+      useServerRead ? getDocsFromServer(monthsColRef) : getDocs(monthsColRef),
+      25000
+    );
     monthsSnap.forEach((dSnap) => {
       const d = dSnap.data() as UserMonthDoc;
       if (d && d.monthKey) {
@@ -1432,13 +1688,21 @@ export async function saveGlobalCategoriesToFirestore(
  * Re-throws on network/permission errors so callers do not falsely declare 'synced'.
  */
 export async function fetchGlobalCategoriesFromFirestore(
-  userId: string
+  userId: string,
+  options?: { fromServer?: boolean }
 ): Promise<CategoryInfo[] | null> {
   verifyUserAuthorization(userId);
   const path = `users/${userId}/categories/global`;
+  const useServerRead =
+    options?.fromServer !== false &&
+    typeof getDocFromServer === 'function' &&
+    (typeof navigator === 'undefined' || navigator.onLine !== false);
   try {
     const catsRef = doc(db, 'users', userId, 'categories', 'global');
-    const catsSnap = await withTimeout(getDoc(catsRef), 25000);
+    const catsSnap = await withTimeout(
+      useServerRead ? getDocFromServer(catsRef) : getDoc(catsRef),
+      25000
+    );
     if (!catsSnap.exists()) {
       return null;
     }
@@ -1503,13 +1767,21 @@ export async function saveExtraIncomeCategoriesToFirestore(
  * Fetches Extra Income categories from Firestore (/users/{userId}/categories/extraIncomes)
  */
 export async function fetchExtraIncomeCategoriesFromFirestore(
-  userId: string
+  userId: string,
+  options?: { fromServer?: boolean }
 ): Promise<CategoryInfo[] | null> {
   verifyUserAuthorization(userId);
   const path = `users/${userId}/categories/extraIncomes`;
+  const useServerRead =
+    options?.fromServer !== false &&
+    typeof getDocFromServer === 'function' &&
+    (typeof navigator === 'undefined' || navigator.onLine !== false);
   try {
     const catsRef = doc(db, 'users', userId, 'categories', 'extraIncomes');
-    const catsSnap = await withTimeout(getDoc(catsRef), 25000);
+    const catsSnap = await withTimeout(
+      useServerRead ? getDocFromServer(catsRef) : getDoc(catsRef),
+      25000
+    );
     if (!catsSnap.exists()) {
       return null;
     }

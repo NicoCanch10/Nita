@@ -83,7 +83,7 @@ const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
     headerTitle: 'Guía de Uso de NITA',
     step1Disclaimer:
       'NITA es una herramienta de organización. No administra tu dinero ni realiza operaciones financieras por vos. Vos ingresás tus datos y decidís cómo utilizar tu dinero.',
-    step1ReadOnlyHint: 'Se actualiza desde Ingresos · Ingreso Mensual',
+    step1ReadOnlyHint: 'Suma todos los ingresos del mes',
     step1DemoAmount: '$ 1.000.000',
     step1DemoVariableAmount: '$ 550.000',
     step2DemoSalaryExample: 'Sueldo',
@@ -117,7 +117,7 @@ const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
     headerTitle: 'NITA User Guide',
     step1Disclaimer:
       'NITA is an organization tool. It does not manage your money or execute financial transactions for you. You enter your own data and decide how to use your money.',
-    step1ReadOnlyHint: 'Updates from Income · Monthly Income',
+    step1ReadOnlyHint: 'Sums all incomes of the month',
     step1DemoAmount: '$ 1,000,000',
     step1DemoVariableAmount: '$ 550,000',
     step2DemoSalaryExample: 'Salary',
@@ -151,7 +151,7 @@ const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
     headerTitle: 'Guia d’Ús de NITA',
     step1Disclaimer:
       'NITA és una eina d’organització. No administra els teus diners ni realitza operacions financeres per tu. Tu introdueixes les teves dades i decideixes com utilitzar els teus diners.',
-    step1ReadOnlyHint: 'S’actualitza des d’Ingressos · Ingrés Mensual',
+    step1ReadOnlyHint: 'Suma tots els ingressos del mes',
     step1DemoAmount: '$ 1.000.000',
     step1DemoVariableAmount: '$ 550.000',
     step2DemoSalaryExample: 'Sou',
@@ -185,7 +185,7 @@ const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
     headerTitle: 'Guia de Uso do NITA',
     step1Disclaimer:
       'O NITA é uma ferramenta de organização. Ele não administra seu dinheiro nem realiza operações financeiras por você. Você insere seus dados e decide como utilizar seu dinheiro.',
-    step1ReadOnlyHint: 'Atualizado via Rendas · Renda Mensal',
+    step1ReadOnlyHint: 'Soma todas as rendas do mês',
     step1DemoAmount: '$ 1.000.000',
     step1DemoVariableAmount: '$ 550.000',
     step2DemoSalaryExample: 'Salário',
@@ -219,7 +219,7 @@ const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
     headerTitle: 'Guide d’Utilisation de NITA',
     step1Disclaimer:
       'NITA est un outil d’organisation. Il ne gère pas votre argent et n’effectue aucune opération financière à votre place. Vous saisissez vos données et décidez comment utiliser votre argent.',
-    step1ReadOnlyHint: 'Mis à jour depuis Revenus · Revenu Mensuel',
+    step1ReadOnlyHint: 'Additionne tous les revenus du mois',
     step1DemoAmount: '$ 1 000 000',
     step1DemoVariableAmount: '$ 550 000',
     step2DemoSalaryExample: 'Salaire',
@@ -253,7 +253,7 @@ const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
     headerTitle: 'Guida all’Uso di NITA',
     step1Disclaimer:
       'NITA è uno strumento di organizzazione. Non gestisce il tuo denaro né esegue operazioni finanziarie per te. Sei tu a inserire i dati e decidere come utilizzare il tuo denaro.',
-    step1ReadOnlyHint: 'Si aggiorna da Entrate · Reddito Mensile',
+    step1ReadOnlyHint: 'Somma tutte le entrate del mese',
     step1DemoAmount: '$ 1.000.000',
     step1DemoVariableAmount: '$ 550.000',
     step2DemoSalaryExample: 'Stipendio',
@@ -287,7 +287,7 @@ const GUIDE_UI_MAP: Record<string, GuideUiCopy> = {
     headerTitle: 'NITA-Benutzerhandbuch',
     step1Disclaimer:
       'NITA ist ein reines Organisationstool. Es verwaltet kein Geld und führt keine Finanztransaktionen für Sie aus. Sie erfassen Ihre Daten und entscheiden selbst über Ihr Geld.',
-    step1ReadOnlyHint: 'Aktualisiert über Einnahmen · Monatseinkommen',
+    step1ReadOnlyHint: 'Summiert alle Einnahmen des Monats',
     step1DemoAmount: '$ 1.000.000',
     step1DemoVariableAmount: '$ 550.000',
     step2DemoSalaryExample: 'Gehalt',
@@ -334,7 +334,7 @@ const STEPS: StepInfo[] = [
       },
       {
         title: '¿Cómo se carga el ingreso del mes?',
-        desc: 'Desde la sección «Ingresos» tocá «CARGAR +» y elegí «Ingreso Mensual» en Impacta en (por ejemplo, para tu Sueldo).',
+        desc: 'Desde la sección «Ingresos» tocá «CARGAR +». Todo ingreso que cargues se suma automáticamente al Ingreso Neto Mensual.',
         icon: TrendingUp,
       },
       {
@@ -349,7 +349,7 @@ const STEPS: StepInfo[] = [
     tabLabel: '2. Ingresos',
     icon: TrendingUp,
     title: 'Cargá tu sueldo y otros ingresos',
-    description: 'La sección Ingresos —ubicada antes de Los 5 Frascos— te permite sumar dinero al Ingreso Mensual o directo al Frasco de la semana.',
+    description: 'Todo lo que cargues en Ingresos se visualiza en Ingreso Neto Mensual, y elegís si impacta en todos los frascos o en uno en particular.',
     highlights: [
       {
         title: 'Elegí importe, categoría, fecha y destino',
@@ -357,8 +357,8 @@ const STEPS: StepInfo[] = [
         icon: TrendingUp,
       },
       {
-        title: 'Dos destinos en «Impacta en»',
-        desc: '«Ingreso Mensual» suma al Ingreso Neto Mensual y recalcula todo el presupuesto. «Frasco de la semana» suma directo al frasco de esa fecha.',
+        title: 'Dos opciones en «Impacta en»',
+        desc: '«Todos los frascos» reparte el valor entre los frascos del mes. «Un frasco en particular» asigna ese monto directo al frasco elegido.',
         icon: ArrowRight,
       },
       {
@@ -497,7 +497,7 @@ const STEPS_EN: StepInfo[] = [
       },
       {
         title: 'How to populate your monthly income',
-        desc: 'Go to the “Income” section, tap “ADD +”, and choose “Monthly Income” under Applies to (for example, your Salary).',
+        desc: 'Go to the “Income” section and tap “ADD +”. Every income recorded automatically adds to your Net Monthly Income.',
         icon: TrendingUp,
       },
       {
@@ -512,7 +512,7 @@ const STEPS_EN: StepInfo[] = [
     tabLabel: '2. Income',
     icon: TrendingUp,
     title: 'Record your salary and extra income',
-    description: 'The Income section —placed right before The 5 Jars— lets you add to Monthly Income or directly to a Weekly Jar.',
+    description: 'Every entry in Income appears in Net Monthly Income, and you choose whether it impacts all jars or one specific jar.',
     highlights: [
       {
         title: 'Pick amount, category, date, and target',
@@ -521,7 +521,7 @@ const STEPS_EN: StepInfo[] = [
       },
       {
         title: 'Two choices under “Applies to”',
-        desc: '“Monthly Income” adds to Net Monthly Income and recalculates your full budget. “Weekly Jar” boosts only the jar for that date.',
+        desc: '“All jars” splits the amount across the month’s jars. “One specific jar” adds it directly to the jar you select.',
         icon: ArrowRight,
       },
       {
@@ -660,7 +660,7 @@ const STEPS_CA: StepInfo[] = [
       },
       {
         title: 'Com es carrega l’ingrés del mes?',
-        desc: 'A la secció «Ingressos», toca «AFEGIR +» i tria «Ingrés Mensual» a Impacta a (per exemple, per al teu Sou).',
+        desc: 'A la secció «Ingressos», toca «AFEGIR +». Tots els ingressos que carreguis se sumen automàticament a l’Ingrés Net Mensual.',
         icon: TrendingUp,
       },
       {
@@ -675,7 +675,7 @@ const STEPS_CA: StepInfo[] = [
     tabLabel: '2. Ingressos',
     icon: TrendingUp,
     title: 'Afegeix el teu sou i altres ingressos',
-    description: 'La secció Ingressos —situada abans dels 5 Pots— permet sumar diners a l’Ingrés Mensual o directament al Pot de la setmana.',
+    description: 'Tot el que afegeixis a Ingressos es mostra a l’Ingrés Net Mensual, i tries si impacta en tots els pots o en un pot en concret.',
     highlights: [
       {
         title: 'Tria import, categoria, data i destí',
@@ -684,7 +684,7 @@ const STEPS_CA: StepInfo[] = [
       },
       {
         title: 'Dues opcions a «Impacta a»',
-        desc: '«Ingrés Mensual» suma a l’Ingrés Net Mensual i recalcula el pressupost. «Pot de la setmana» suma directe al pot d’aquella data.',
+        desc: '«Tots els pots» reparteix l’import entre els pots del mes. «Un pot en concret» suma directe al pot que seleccionis.',
         icon: ArrowRight,
       },
       {
@@ -823,7 +823,7 @@ const STEPS_PT: StepInfo[] = [
       },
       {
         title: 'Como informar a renda do mês?',
-        desc: 'Na seção «Rendas», toque em «ADICIONAR +» e escolha «Renda Mensal» em Impacta em (por exemplo, seu Salário).',
+        desc: 'Na seção «Rendas», toque em «ADICIONAR +». Toda renda registrada soma automaticamente na Renda Líquida Mensal.',
         icon: TrendingUp,
       },
       {
@@ -838,7 +838,7 @@ const STEPS_PT: StepInfo[] = [
     tabLabel: '2. Rendas',
     icon: TrendingUp,
     title: 'Registre seu salário e outras rendas',
-    description: 'A seção Rendas —posicionada antes de Os 5 Potes— permite somar na Renda Mensal ou direto no Frasco da semana.',
+    description: 'Tudo o que você registrar em Rendas aparece na Renda Líquida Mensal, e você escolhe se impacta todos os frascos ou um frasco específico.',
     highlights: [
       {
         title: 'Informe valor, categoria, data e destino',
@@ -847,7 +847,7 @@ const STEPS_PT: StepInfo[] = [
       },
       {
         title: 'Duas opções em «Impacta em»',
-        desc: '«Renda Mensal» soma na Renda Líquida Mensal e recalcula o orçamento. «Frasco da semana» soma direto no pote daquela data.',
+        desc: '«Todos os frascos» divide o valor entre os potes do mês. «Um frasco específico» soma diretamente no frasco escolhido.',
         icon: ArrowRight,
       },
       {
@@ -986,7 +986,7 @@ const STEPS_FR: StepInfo[] = [
       },
       {
         title: 'Comment alimenter le revenu du mois ?',
-        desc: 'Dans la section « Revenus », touchez « AJOUTER + » et sélectionnez « Revenu Mensuel » dans Impacte sur (ex. : votre Salaire).',
+        desc: 'Dans la section « Revenus », touchez « AJOUTER + ». Chaque revenu saisi s’ajoute automatiquement au Revenu Net Mensuel.',
         icon: TrendingUp,
       },
       {
@@ -1001,7 +1001,7 @@ const STEPS_FR: StepInfo[] = [
     tabLabel: '2. Revenus',
     icon: TrendingUp,
     title: 'Saisissez votre salaire et autres revenus',
-    description: 'La section Revenus —placée avant Les 5 Bocaux— permet d’ajouter au Revenu Mensuel ou directement au Bocal de la semaine.',
+    description: 'Tout revenu saisi apparaît dans le Revenu Net Mensuel, et vous choisissez s’il impacte tous les bocaux ou un bocal en particulier.',
     highlights: [
       {
         title: 'Montant, catégorie, date et impact',
@@ -1010,7 +1010,7 @@ const STEPS_FR: StepInfo[] = [
       },
       {
         title: 'Deux options dans « Impacte sur »',
-        desc: '« Revenu Mensuel » augmente le Revenu Net Mensuel et recalcule tout le budget. « Bocal de la semaine » crédite uniquement ce bocal.',
+        desc: '« Tous les bocaux » répartit le montant sur les bocaux du mois. « Un bocal en particulier » crédite uniquement le bocal choisi.',
         icon: ArrowRight,
       },
       {
@@ -1149,7 +1149,7 @@ const STEPS_IT: StepInfo[] = [
       },
       {
         title: 'Come caricare il reddito del mese?',
-        desc: 'Nella sezione «Entrate», tocca «AGGIUNGI +» e scegli «Reddito Mensile» in Impatta su (ad esempio per il tuo Stipendio).',
+        desc: 'Nella sezione «Entrate», tocca «AGGIUNGI +». Ogni entrata caricata si somma automaticamente al Reddito Netto Mensile.',
         icon: TrendingUp,
       },
       {
@@ -1164,7 +1164,7 @@ const STEPS_IT: StepInfo[] = [
     tabLabel: '2. Entrate',
     icon: TrendingUp,
     title: 'Registra stipendio e altre entrate',
-    description: 'La sezione Entrate —posizionata prima dei 5 Barattoli— permette di aggiungere al Reddito Mensile o al Barattolo della settimana.',
+    description: 'Tutte le entrate registrate appaiono nel Reddito Netto Mensile, e scegli se impattano su tutti i barattoli o su uno specifico.',
     highlights: [
       {
         title: 'Importo, categoria, data e destinazione',
@@ -1173,7 +1173,7 @@ const STEPS_IT: StepInfo[] = [
       },
       {
         title: 'Due scelte in «Impatta su»',
-        desc: '«Reddito Mensile» somma al Reddito Netto Mensile e ricalcola il budget. «Barattolo della settimana» somma direttamente a quella data.',
+        desc: '«Tutti i barattoli» suddivide l’importo su tutti i barattoli. «Un barattolo specifico» aggiunge direttamente al barattolo scelto.',
         icon: ArrowRight,
       },
       {
@@ -1312,7 +1312,7 @@ const STEPS_DE: StepInfo[] = [
       },
       {
         title: 'Wie wird das Monatseinkommen erfasst?',
-        desc: 'Tippen Sie unter „Einnahmen“ auf „HINZUFÜGEN +“ und wählen Sie bei Wirkt sich aus auf „Monatseinkommen“ (z. B. für Ihr Gehalt).',
+        desc: 'Tippen Sie unter „Einnahmen“ auf „HINZUFÜGEN +“. Jede eingetragene Einnahme wird automatisch zum Nettoeinkommen addiert.',
         icon: TrendingUp,
       },
       {
@@ -1327,7 +1327,7 @@ const STEPS_DE: StepInfo[] = [
     tabLabel: '2. Einnahmen',
     icon: TrendingUp,
     title: 'Gehalt und weitere Einnahmen erfassen',
-    description: 'Der Bereich Einnahmen —vor Die 5 Gläser platziert— addiert wahlweise zum Monatseinkommen oder direkt zum Wochentopf.',
+    description: 'Alle Einnahmen erscheinen im Monatlichen Nettoeinkommen, und Sie wählen, ob sie auf alle Töpfe oder auf einen bestimmten Topf wirken.',
     highlights: [
       {
         title: 'Betrag, Kategorie, Datum und Ziel wählen',
@@ -1336,7 +1336,7 @@ const STEPS_DE: StepInfo[] = [
       },
       {
         title: 'Zwei Optionen bei „Wirkt sich aus auf“',
-        desc: '„Monatseinkommen“ erhöht Ihr Nettoeinkommen und berechnet alles neu. „Wochentopf“ bucht direkt in das Glas dieses Datums.',
+        desc: '„Alle Töpfe“ verteilt den Betrag auf alle Töpfe des Monats. „Ein bestimmter Topf“ addiert direkt zum gewählten Topf.',
         icon: ArrowRight,
       },
       {
@@ -1860,7 +1860,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Selector interactivo de Impacta en: Ingreso Mensual vs Frasco de la semana */}
+                  {/* Selector interactivo de Impacta en: Todos los frascos vs Un frasco en particular */}
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
@@ -1895,7 +1895,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                           {isIncomeTarget ? uiCopy.step2DemoSalaryExample : uiCopy.step2DemoExtraExample}
                         </span>
                         <span className="text-[11px] text-teal-700 dark:text-teal-400 block truncate">
-                          {isIncomeTarget ? t.extraIncomeImpactIncomeLabel : t.extraIncomeImpactJarLabel}
+                          {isIncomeTarget ? t.extraIncomeImpactIncomeLabel : `${t.jarWeekPrefix} 2`}
                         </span>
                       </div>
                       <span className="text-xs font-black text-teal-700 dark:text-teal-400 tabular-nums shrink-0">
@@ -1908,49 +1908,30 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                       <ArrowDown className="sm:hidden w-4 h-4" />
                     </div>
 
-                    {isIncomeTarget ? (
-                      <div className="flex-1 rounded-xl bg-blue-50/80 dark:bg-blue-950/35 border border-blue-300 dark:border-blue-700 px-3 py-2 space-y-1">
-                        <div className="flex items-center justify-between gap-1 text-[11px]">
-                          <span className="font-black text-blue-800 dark:text-blue-300 truncate">
-                            {t.netIncome}
-                          </span>
-                          {demoExtraBoost > 0 && (
-                            <span className="text-slate-500 dark:text-slate-400 line-through tabular-nums">
-                              {formatDemoMoney(baseIncome)}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                            {t.extraIncomeImpactIncomeLabel}
-                          </span>
-                          <span className="text-sm font-black text-blue-700 dark:text-blue-300 tabular-nums">
-                            {formatDemoMoney(updatedIncome)}
-                          </span>
-                        </div>
+                    <div className={`flex-1 rounded-xl px-3 py-2 space-y-1 border ${
+                      isIncomeTarget
+                        ? 'bg-blue-50/80 dark:bg-blue-950/35 border-blue-300 dark:border-blue-700'
+                        : 'bg-teal-50/70 dark:bg-teal-950/35 border-teal-300 dark:border-teal-700'
+                    }`}>
+                      <div className="flex items-center justify-between gap-1 text-[11px]">
+                        <span className="font-black text-blue-800 dark:text-blue-300 truncate">
+                          {t.netIncome}
+                        </span>
+                        <span className="font-black text-blue-700 dark:text-blue-300 tabular-nums">
+                          {formatDemoMoney(updatedIncome)}
+                        </span>
                       </div>
-                    ) : (
-                      <div className="flex-1 rounded-xl bg-teal-50/70 dark:bg-teal-950/35 border border-teal-300 dark:border-teal-700 px-3 py-2 space-y-1">
-                        <div className="flex items-center justify-between gap-1 text-[11px]">
-                          <span className="font-black text-teal-800 dark:text-teal-300">
-                            {t.jarWeekPrefix} 2 · {t.inProgress}
-                          </span>
-                          {demoExtraBoost > 0 && (
-                            <span className="text-slate-500 dark:text-slate-400 line-through tabular-nums">
-                              {formatDemoMoney(baseJarAvailable)}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                            {t.available}
-                          </span>
-                          <span className="text-sm font-black text-teal-700 dark:text-teal-300 tabular-nums">
-                            {formatDemoMoney(updatedJarAvailable)}
-                          </span>
-                        </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-slate-600 dark:text-slate-300 truncate">
+                          {isIncomeTarget ? t.extraIncomeImpactIncomeLabel : `${t.jarWeekPrefix} 2 · ${t.available}`}
+                        </span>
+                        <span className={`font-black tabular-nums ${
+                          isIncomeTarget ? 'text-blue-700 dark:text-blue-300' : 'text-teal-700 dark:text-teal-300'
+                        }`}>
+                          {isIncomeTarget ? `+${formatDemoMoney(demoExtraBoost)}` : formatDemoMoney(updatedJarAvailable)}
+                        </span>
                       </div>
-                    )}
+                    </div>
                   </div>
                 </div>
               );

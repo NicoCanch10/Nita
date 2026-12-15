@@ -20,11 +20,16 @@ import {
   formatDateByLanguage,
   getTranslations,
   getSyllableHyphenationLocale,
+  normalizeLanguageCode,
 } from '../utils/languages';
 import { CategoryManagerModal } from './CategoryManagerModal';
 import { MonthCalendarInput } from './MonthCalendarInput';
 import { JarIcon } from './JarIcon';
-import { normalizeIsoDateToMonthBounds, findJarRangeForDate } from '../utils/calendar';
+import {
+  normalizeIsoDateToMonthBounds,
+  findJarRangeForDate,
+  getMonthJarRanges,
+} from '../utils/calendar';
 import {
   Plus,
   Trash2,
@@ -92,13 +97,34 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
     return `${targetYear}-${String(targetMonth + 1).padStart(2, '0')}-01`;
   };
 
+  const activeJarRanges = getMonthJarRanges(year, month, extraDaysPosition, {
+    extraDaysTitle: t.jarExtraDaysTitle,
+    weekPrefix: t.jarWeekPrefix,
+  }).filter((j) => j.daysCount > 0);
+
+  const resolveDefaultJarNumber = (targetDate: string): number => {
+    const matched = findJarRangeForDate(targetDate, year, month, extraDaysPosition, {
+      extraDaysTitle: t.jarExtraDaysTitle,
+      weekPrefix: t.jarWeekPrefix,
+    });
+    if (matched && activeJarRanges.some((j) => j.number === matched.number)) {
+      return matched.number;
+    }
+    return activeJarRanges[0]?.number ?? 2;
+  };
+
   const defaultCatId =
     categories.find((c) => c.id === 'extra_interest')?.id || categories[0]?.id || 'extra_interest';
 
+  const initialDefaultDate = getDefaultIncomeDate(year, month, daysInMonth);
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState<string>(defaultCatId);
-  const [date, setDate] = useState(() => getDefaultIncomeDate(year, month, daysInMonth));
-  const [impactTarget, setImpactTarget] = useState<ExtraIncomeImpactTarget>('jar');
+  const [date, setDate] = useState(() => initialDefaultDate);
+  const [impactTarget, setImpactTarget] = useState<ExtraIncomeImpactTarget>('income');
+  const [targetJarNumber, setTargetJarNumber] = useState<number>(() =>
+    resolveDefaultJarNumber(initialDefaultDate)
+  );
+  const [hasCustomTargetJar, setHasCustomTargetJar] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
@@ -114,14 +140,21 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
   const [editAmount, setEditAmount] = useState<string>('');
   const [editCategory, setEditCategory] = useState<string>('');
   const [editDate, setEditDate] = useState<string>('');
-  const [editImpactTarget, setEditImpactTarget] = useState<ExtraIncomeImpactTarget>('jar');
+  const [editImpactTarget, setEditImpactTarget] = useState<ExtraIncomeImpactTarget>('income');
+  const [editTargetJarNumber, setEditTargetJarNumber] = useState<number>(() =>
+    resolveDefaultJarNumber(initialDefaultDate)
+  );
+  const [editHasCustomTargetJar, setEditHasCustomTargetJar] = useState(false);
 
   useEffect(() => {
-    setDate(getDefaultIncomeDate(year, month, daysInMonth));
+    const nextDate = getDefaultIncomeDate(year, month, daysInMonth);
+    setDate(nextDate);
     setIsAddModalOpen(false);
     setEditingIncomeId(null);
     setAmount('');
-    setImpactTarget('jar');
+    setImpactTarget('income');
+    setTargetJarNumber(resolveDefaultJarNumber(nextDate));
+    setHasCustomTargetJar(false);
   }, [year, month, daysInMonth]);
 
   useEffect(() => {
@@ -147,9 +180,12 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
   }, [editingIncomeId, isAddModalOpen]);
 
   const handleOpenAddModal = () => {
+    const nextDate = getDefaultIncomeDate(year, month, daysInMonth);
     setAmount('');
-    setDate(getDefaultIncomeDate(year, month, daysInMonth));
-    setImpactTarget('jar');
+    setDate(nextDate);
+    setImpactTarget('income');
+    setTargetJarNumber(resolveDefaultJarNumber(nextDate));
+    setHasCustomTargetJar(false);
     if (categories.length > 0 && (!category || !categories.some((c) => c.id === category))) {
       setCategory(categories.find((c) => c.id === 'extra_interest')?.id || categories[0].id);
     }
@@ -157,10 +193,13 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
   };
 
   const handleCloseAddModal = () => {
+    const nextDate = getDefaultIncomeDate(year, month, daysInMonth);
     setIsAddModalOpen(false);
     setAmount('');
-    setDate(getDefaultIncomeDate(year, month, daysInMonth));
-    setImpactTarget('jar');
+    setDate(nextDate);
+    setImpactTarget('income');
+    setTargetJarNumber(resolveDefaultJarNumber(nextDate));
+    setHasCustomTargetJar(false);
   };
 
   const currencyConfig = CURRENCIES[currency] || CURRENCIES.ARS;
@@ -188,13 +227,23 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
   };
 
   const startEditIncome = (incomeItem: ExtraIncome) => {
+    const itemDate = incomeItem.date || getDefaultIncomeDate(year, month, daysInMonth);
+    const dateJarNum = resolveDefaultJarNumber(itemDate);
+    const explicitJarNum = Number(incomeItem.targetJarNumber);
+    const validExplicitJar =
+      Number.isInteger(explicitJarNum) && activeJarRanges.some((j) => j.number === explicitJarNum)
+        ? explicitJarNum
+        : null;
+
     setEditingIncomeId(incomeItem.id);
     setEditAmount(
       incomeItem.amount ? formatAmountForInput(incomeItem.amount, false, currencyDecimals) : ''
     );
     setEditCategory(incomeItem.category || defaultCatId);
-    setEditDate(incomeItem.date || getDefaultIncomeDate(year, month, daysInMonth));
+    setEditDate(itemDate);
     setEditImpactTarget(incomeItem.impactTarget === 'income' ? 'income' : 'jar');
+    setEditTargetJarNumber(validExplicitJar ?? dateJarNum);
+    setEditHasCustomTargetJar(validExplicitJar !== null && validExplicitJar !== dateJarNum);
   };
 
   const handleSaveEditIncome = (id: string) => {
@@ -203,12 +252,16 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
     if (!numAmount || numAmount <= 0) return;
     const normalizedEditDate = editDate ? normalizeIsoDateToMonthBounds(editDate) : null;
     const effectiveDate = normalizedEditDate || getDefaultIncomeDate(year, month, daysInMonth);
+    const effectiveJarNum = activeJarRanges.some((j) => j.number === editTargetJarNumber)
+      ? editTargetJarNumber
+      : resolveDefaultJarNumber(effectiveDate);
 
     onUpdateExtraIncome(id, {
       amount: numAmount,
       category: editCategory || defaultCatId,
       date: effectiveDate,
       impactTarget: editImpactTarget,
+      targetJarNumber: editImpactTarget === 'jar' ? effectiveJarNum : undefined,
     });
     setEditingIncomeId(null);
   };
@@ -218,17 +271,24 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
     setEditAmount('');
     setEditCategory('');
     setEditDate('');
-    setEditImpactTarget('jar');
+    setEditImpactTarget('income');
+    setEditHasCustomTargetJar(false);
   };
 
   const currentCategoryInfo = getExtraIncomeCategoryInfo(category, categories, language);
 
-  const resolveJarHintForDate = (targetDate: string) => {
-    const matchedJar = findJarRangeForDate(targetDate, year, month, extraDaysPosition, {
-      extraDaysTitle: t.jarExtraDaysTitle,
-      weekPrefix: t.jarWeekPrefix,
-    });
-    return matchedJar ? matchedJar.title : t.extraIncomeImpactJarHint;
+  const handleAddDateChange = (nextDate: string) => {
+    setDate(nextDate);
+    if (!hasCustomTargetJar) {
+      setTargetJarNumber(resolveDefaultJarNumber(nextDate));
+    }
+  };
+
+  const handleEditDateChange = (nextDate: string) => {
+    setEditDate(nextDate);
+    if (!editHasCustomTargetJar) {
+      setEditTargetJarNumber(resolveDefaultJarNumber(nextDate));
+    }
   };
 
   const handleAddSubmit = (e: React.FormEvent) => {
@@ -240,8 +300,10 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
 
     const normalizedDate = date ? normalizeIsoDateToMonthBounds(date) : null;
     const effectiveDate = normalizedDate || getDefaultIncomeDate(year, month, daysInMonth);
-
     const finalCategory = category || defaultCatId;
+    const effectiveJarNum = activeJarRanges.some((j) => j.number === targetJarNumber)
+      ? targetJarNumber
+      : resolveDefaultJarNumber(effectiveDate);
 
     onAddExtraIncome({
       description: '',
@@ -249,18 +311,22 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
       category: finalCategory,
       date: effectiveDate,
       impactTarget,
+      ...(impactTarget === 'jar' ? { targetJarNumber: effectiveJarNum } : {}),
     });
 
+    const resetDate = getDefaultIncomeDate(year, month, daysInMonth);
     setAmount('');
-    setDate(getDefaultIncomeDate(year, month, daysInMonth));
-    setImpactTarget('jar');
+    setDate(resetDate);
+    setImpactTarget('income');
+    setTargetJarNumber(resolveDefaultJarNumber(resetDate));
+    setHasCustomTargetJar(false);
     setIsAddModalOpen(false);
   };
 
-  const sortedCategories = [...categories].sort((a, b) => {
+  const sortedCategories = [...(categories || [])].sort((a, b) => {
     const labelA = getExtraIncomeCategoryInfo(a.id, categories, language).label;
     const labelB = getExtraIncomeCategoryInfo(b.id, categories, language).label;
-    return labelA.localeCompare(labelB, undefined, { sensitivity: 'base' });
+    return labelA.localeCompare(labelB, normalizeLanguageCode(language), { sensitivity: 'base' });
   });
 
   const safeIncomes = Array.isArray(extraIncomes) ? extraIncomes : [];
@@ -408,9 +474,14 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
             const cat = getExtraIncomeCategoryInfo(incomeItem.category, categories, language);
             const itemImpact: ExtraIncomeImpactTarget =
               incomeItem.impactTarget === 'income' ? 'income' : 'jar';
+            const explicitJar =
+              itemImpact === 'jar' && Number.isInteger(Number(incomeItem.targetJarNumber))
+                ? activeJarRanges.find((j) => j.number === Number(incomeItem.targetJarNumber))
+                : undefined;
             const itemJarHint =
               itemImpact === 'jar'
-                ? findJarRangeForDate(incomeItem.date, year, month, extraDaysPosition, {
+                ? explicitJar?.title ||
+                  findJarRangeForDate(incomeItem.date, year, month, extraDaysPosition, {
                     extraDaysTitle: t.jarExtraDaysTitle,
                     weekPrefix: t.jarWeekPrefix,
                   })?.title
@@ -596,7 +667,7 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
                 </label>
                 <MonthCalendarInput
                   value={date}
-                  onChange={setDate}
+                  onChange={handleAddDateChange}
                   month={month}
                   year={year}
                   daysInMonth={daysInMonth}
@@ -606,51 +677,20 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
                 />
               </div>
 
-              {/* 4to recuadro: Destino del impacto (Frasco semanal o Ingreso Mensual) */}
+              {/* 4to recuadro: Destino del impacto (Todos los frascos o Un frasco en particular) */}
               <div className="sm:col-span-12 pt-1">
                 <label className="block text-3xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5">
                   {t.extraIncomeImpactFieldLabel}
                 </label>
                 <div
-                  role="radiogroup"
+                  role="group"
                   aria-label={t.extraIncomeImpactFieldLabel}
                   data-testid="extra-income-impact-selector"
                   className="grid grid-cols-1 sm:grid-cols-2 gap-2"
                 >
                   <button
                     type="button"
-                    role="radio"
-                    aria-checked={impactTarget === 'jar'}
-                    onClick={() => setImpactTarget('jar')}
-                    className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                      impactTarget === 'jar'
-                        ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-500 dark:border-teal-500 text-teal-900 dark:text-teal-100 ring-1 ring-teal-500/30 shadow-2xs'
-                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                    }`}
-                  >
-                    <span
-                      className={`p-1.5 rounded-lg shrink-0 ${
-                        impactTarget === 'jar'
-                          ? 'bg-teal-600 text-white'
-                          : 'bg-slate-200/80 dark:bg-slate-700 text-indigo-600 dark:text-indigo-400'
-                      }`}
-                    >
-                      <JarIcon className="w-4 h-4" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-xs font-extrabold leading-tight">
-                        {t.extraIncomeImpactJarLabel}
-                      </span>
-                      <span className="block text-[11px] font-medium opacity-75 leading-tight mt-0.5">
-                        {resolveJarHintForDate(date)}
-                      </span>
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={impactTarget === 'income'}
+                    aria-pressed={impactTarget === 'income'}
                     onClick={() => setImpactTarget('income')}
                     className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                       impactTarget === 'income'
@@ -676,6 +716,72 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
                       </span>
                     </span>
                   </button>
+
+                  <div
+                    className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all ${
+                      impactTarget === 'jar'
+                        ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-500 dark:border-teal-500 text-teal-900 dark:text-teal-100 ring-1 ring-teal-500/30 shadow-2xs'
+                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`p-1.5 rounded-lg shrink-0 ${
+                        impactTarget === 'jar'
+                          ? 'bg-teal-600 text-white'
+                          : 'bg-slate-200/80 dark:bg-slate-700 text-indigo-600 dark:text-indigo-400'
+                      }`}
+                    >
+                      <JarIcon className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <label
+                        htmlFor="extra-income-target-jar-select"
+                        className="block text-xs font-extrabold leading-tight cursor-pointer"
+                      >
+                        {t.extraIncomeImpactJarLabel}
+                      </label>
+                      {activeJarRanges.length > 0 && (
+                        <select
+                          id="extra-income-target-jar-select"
+                          data-testid="extra-income-target-jar-select"
+                          value={
+                            impactTarget === 'jar'
+                              ? String(
+                                  activeJarRanges.some((j) => j.number === targetJarNumber)
+                                    ? targetJarNumber
+                                    : activeJarRanges[0].number
+                                )
+                              : ''
+                          }
+                          onChange={(e) => {
+                            const rawVal = e.target.value;
+                            if (!rawVal) {
+                              setImpactTarget('income');
+                              setHasCustomTargetJar(false);
+                              return;
+                            }
+                            setImpactTarget('jar');
+                            setTargetJarNumber(Number(rawVal));
+                            setHasCustomTargetJar(true);
+                          }}
+                          className={`mt-1 w-full rounded-lg px-2 py-1 text-[11px] font-bold border transition-colors focus:outline-hidden cursor-pointer ${
+                            impactTarget === 'jar'
+                              ? 'bg-white dark:bg-slate-900 border-teal-400 dark:border-teal-600 text-teal-900 dark:text-teal-100'
+                              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-teal-400 focus:border-teal-500'
+                          }`}
+                        >
+                          <option value="" className="dark:bg-slate-800 dark:text-slate-300">
+                            {t.extraIncomeSelectJarPlaceholder}
+                          </option>
+                          {activeJarRanges.map((jar) => (
+                            <option key={jar.number} value={String(jar.number)} className="dark:bg-slate-800 dark:text-white">
+                              {jar.title}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -808,7 +914,7 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
                   </label>
                   <MonthCalendarInput
                     value={editDate}
-                    onChange={setEditDate}
+                    onChange={handleEditDateChange}
                     month={month}
                     year={year}
                     daysInMonth={daysInMonth}
@@ -824,45 +930,14 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
                     {t.extraIncomeImpactFieldLabel}
                   </label>
                   <div
-                    role="radiogroup"
+                    role="group"
                     aria-label={t.extraIncomeImpactFieldLabel}
                     data-testid="extra-income-edit-impact-selector"
                     className="grid grid-cols-1 sm:grid-cols-2 gap-2"
                   >
                     <button
                       type="button"
-                      role="radio"
-                      aria-checked={editImpactTarget === 'jar'}
-                      onClick={() => setEditImpactTarget('jar')}
-                      className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                        editImpactTarget === 'jar'
-                          ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-500 dark:border-teal-500 text-teal-900 dark:text-teal-100 ring-1 ring-teal-500/30 shadow-2xs'
-                          : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                      }`}
-                    >
-                      <span
-                        className={`p-1.5 rounded-lg shrink-0 ${
-                          editImpactTarget === 'jar'
-                            ? 'bg-teal-600 text-white'
-                            : 'bg-slate-200/80 dark:bg-slate-700 text-indigo-600 dark:text-indigo-400'
-                        }`}
-                      >
-                        <JarIcon className="w-4 h-4" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-xs font-extrabold leading-tight">
-                          {t.extraIncomeImpactJarLabel}
-                        </span>
-                        <span className="block text-[11px] font-medium opacity-75 leading-tight mt-0.5">
-                          {resolveJarHintForDate(editDate)}
-                        </span>
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={editImpactTarget === 'income'}
+                      aria-pressed={editImpactTarget === 'income'}
                       onClick={() => setEditImpactTarget('income')}
                       className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                         editImpactTarget === 'income'
@@ -888,6 +963,72 @@ export const ExtraIncomesSection: React.FC<ExtraIncomesSectionProps> = ({
                         </span>
                       </span>
                     </button>
+
+                    <div
+                      className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all ${
+                        editImpactTarget === 'jar'
+                          ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-500 dark:border-teal-500 text-teal-900 dark:text-teal-100 ring-1 ring-teal-500/30 shadow-2xs'
+                          : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`p-1.5 rounded-lg shrink-0 ${
+                          editImpactTarget === 'jar'
+                            ? 'bg-teal-600 text-white'
+                            : 'bg-slate-200/80 dark:bg-slate-700 text-indigo-600 dark:text-indigo-400'
+                        }`}
+                      >
+                        <JarIcon className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <label
+                          htmlFor="extra-income-edit-target-jar-select"
+                          className="block text-xs font-extrabold leading-tight cursor-pointer"
+                        >
+                          {t.extraIncomeImpactJarLabel}
+                        </label>
+                        {activeJarRanges.length > 0 && (
+                          <select
+                            id="extra-income-edit-target-jar-select"
+                            data-testid="extra-income-edit-target-jar-select"
+                            value={
+                              editImpactTarget === 'jar'
+                                ? String(
+                                    activeJarRanges.some((j) => j.number === editTargetJarNumber)
+                                      ? editTargetJarNumber
+                                      : activeJarRanges[0].number
+                                  )
+                                : ''
+                            }
+                            onChange={(e) => {
+                              const rawVal = e.target.value;
+                              if (!rawVal) {
+                                setEditImpactTarget('income');
+                                setEditHasCustomTargetJar(false);
+                                return;
+                              }
+                              setEditImpactTarget('jar');
+                              setEditTargetJarNumber(Number(rawVal));
+                              setEditHasCustomTargetJar(true);
+                            }}
+                            className={`mt-1 w-full rounded-lg px-2 py-1 text-[11px] font-bold border transition-colors focus:outline-hidden cursor-pointer ${
+                              editImpactTarget === 'jar'
+                                ? 'bg-white dark:bg-slate-900 border-teal-400 dark:border-teal-600 text-teal-900 dark:text-teal-100'
+                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-teal-400 focus:border-teal-500'
+                            }`}
+                          >
+                            <option value="" className="dark:bg-slate-800 dark:text-slate-300">
+                              {t.extraIncomeSelectJarPlaceholder}
+                            </option>
+                            {activeJarRanges.map((jar) => (
+                              <option key={jar.number} value={String(jar.number)} className="dark:bg-slate-800 dark:text-white">
+                                {jar.title}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>

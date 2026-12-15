@@ -13,7 +13,8 @@ import {
   AVAILABLE_LANGUAGES, 
   loadSelectedLanguage, 
   saveSelectedLanguage,
-  getTranslations
+  getTranslations,
+  normalizeLanguageCode,
 } from '../utils/languages';
 import { CountryFlag } from './CountryFlag';
 import { useAuth } from '../context/AuthContext';
@@ -47,6 +48,7 @@ import {
   validatePasswordFormat,
   validateRecoveryEmailFormat,
 } from '../services/authAccountService';
+import { getPendingSyncQueue } from '../utils/storage';
 import { PasswordRequirementsHint } from './PasswordRequirementsHint';
 
 interface SettingsMenuProps {
@@ -71,6 +73,8 @@ interface SettingsMenuProps {
   onForceCleanReload?: () => void;
   onManualSync?: () => Promise<void> | void;
   isSyncingManual?: boolean;
+  syncStatus?: 'idle' | 'syncing' | 'synced' | 'error' | 'offline' | 'unauthenticated';
+  unresolvedConflictCount?: number;
   initialOpen?: boolean;
 }
 
@@ -96,6 +100,8 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   onForceCleanReload,
   onManualSync,
   isSyncingManual = false,
+  syncStatus = 'idle',
+  unresolvedConflictCount = 0,
   initialOpen = false,
 }) => {
   const [isOpen, setIsOpen] = useState(initialOpen);
@@ -146,12 +152,23 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
     hasRealEmail && (user as { emailVerified?: boolean } | null)?.emailVerified
   );
   const scopedUserId = isGuestMode ? undefined : user?.uid;
+  const pendingSyncCount = user && !isGuestMode ? getPendingSyncQueue(user.uid).length : 0;
+  const isSyncingNow = isSyncingManual || syncStatus === 'syncing';
+  const hasSyncError =
+    syncStatus === 'error' ||
+    syncStatus === 'unauthenticated' ||
+    unresolvedConflictCount > 0;
+  const isEffectivelyOffline =
+    !isOnline || isOfflineSession || !isFirebaseAuthActive || syncStatus === 'offline';
+  const hasActionableSyncIssue = Boolean(
+    user && !isGuestMode && (hasSyncError || (pendingSyncCount > 0 && isEffectivelyOffline))
+  );
 
   // Language state
   const [internalLanguage, setInternalLanguage] = useState(() =>
     loadSelectedLanguage(scopedUserId, isGuestMode)
   );
-  const selectedLanguage = propLanguage || internalLanguage;
+  const selectedLanguage = normalizeLanguageCode(propLanguage || internalLanguage);
   const t = getTranslations(selectedLanguage);
 
   useEffect(() => {
@@ -319,7 +336,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
     if (onAlertSettingsChange) onAlertSettingsChange(updated);
   };
 
-  // Close on click outside
+  // Close on click outside or Escape
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
@@ -329,13 +346,24 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
         setIsLangDropdownOpen(false);
       }
     }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        if (isLangDropdownOpen) {
+          setIsLangDropdownOpen(false);
+        } else {
+          setIsOpen(false);
+        }
+      }
+    }
     if (isOpen) {
       document.addEventListener('mousedown', handleClickOutside);
+      window.addEventListener('keydown', handleKeyDown);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen]);
+  }, [isOpen, isLangDropdownOpen]);
 
   return (
     <div className="relative" ref={menuRef}>
@@ -348,14 +376,24 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
         aria-label={t.settingsButtonAria}
       >
         <Settings className={`w-4 h-4 text-slate-700 dark:text-slate-300 ${isOpen ? 'rotate-90 transition-transform' : ''}`} />
-        {updateAvailable && (
+        {hasActionableSyncIssue ? (
+          <span
+            className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full ${
+              hasSyncError ? 'bg-rose-500' : 'bg-amber-500'
+            }`}
+          />
+        ) : updateAvailable ? (
           <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
-        )}
+        ) : null}
       </button>
 
       {/* Settings Dropdown Panel - Centered on mobile device screen */}
       {isOpen && (
-        <div className="fixed inset-x-3 top-16 mx-auto max-w-sm sm:max-w-none sm:w-92 sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:mx-0 bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150 transition-colors">
+        <div
+          role="dialog"
+          aria-label={t.settingsTitle}
+          className="fixed inset-x-3 top-16 mx-auto max-w-sm sm:max-w-none sm:w-92 sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:mx-0 bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150 transition-colors"
+        >
           
           {/* Header */}
           <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-slate-900">
@@ -376,6 +414,8 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
             <button
               type="button"
               onClick={() => setIsOpen(false)}
+              title={t.closeModal}
+              aria-label={t.closeModal}
               className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -723,11 +763,21 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                     <span>{t.accountSyncTitle}</span>
                   </span>
                   <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                    isFirebaseAuthActive 
-                      ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-100/70 dark:bg-emerald-950/70' 
-                      : 'text-amber-700 dark:text-amber-400 bg-amber-100/80 dark:bg-amber-950/70'
+                    hasSyncError
+                      ? 'text-rose-700 dark:text-rose-300 bg-rose-100/80 dark:bg-rose-950/70'
+                      : isEffectivelyOffline
+                        ? 'text-amber-700 dark:text-amber-400 bg-amber-100/80 dark:bg-amber-950/70'
+                        : pendingSyncCount > 0 || isSyncingNow
+                          ? 'text-blue-700 dark:text-blue-300 bg-blue-100/80 dark:bg-blue-950/70'
+                          : 'text-emerald-600 dark:text-emerald-400 bg-emerald-100/70 dark:bg-emerald-950/70'
                   }`}>
-                    {isFirebaseAuthActive ? t.statusOnlineBadge : t.statusOfflineBadge}
+                    {hasSyncError
+                      ? t.statusSyncErrorBadge
+                      : isEffectivelyOffline
+                        ? t.statusOfflineBadge
+                        : pendingSyncCount > 0 || isSyncingNow
+                          ? t.statusPendingSyncBadge
+                          : t.statusOnlineBadge}
                   </span>
                 </label>
                 <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 space-y-2 text-2xs">
@@ -748,7 +798,15 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                   <div className="flex items-center justify-between pt-1 border-t border-slate-200/50 dark:border-slate-700/50 text-[10px]">
                     <span className="text-slate-500 dark:text-slate-400">{t.accountStatusLabel}</span>
                     <div className="flex items-center gap-1.5 font-bold">
-                      {isFirebaseAuthActive ? (
+                      {hasSyncError ? (
+                        <span className="text-rose-600 dark:text-rose-400">{t.accountSyncError}</span>
+                      ) : isSyncingNow ? (
+                        <span className="text-blue-600 dark:text-blue-400">{t.accountSyncingCloud}</span>
+                      ) : pendingSyncCount > 0 ? (
+                        <span className="text-amber-600 dark:text-amber-400">
+                          {t.accountPendingSyncStatus.replace('{count}', String(pendingSyncCount))}
+                        </span>
+                      ) : !isEffectivelyOffline ? (
                         <span className="text-emerald-600 dark:text-emerald-400">{t.accountSyncActive}</span>
                       ) : (
                         <span className="text-amber-600 dark:text-amber-400">{t.accountSavedLocal}</span>
@@ -986,6 +1044,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                             <button
                               type="button"
                               onClick={() => setShowChangePasswords(!showChangePasswords)}
+                              aria-label={t.authPasswordLabel}
                               className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
                             >
                               {showChangePasswords ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}

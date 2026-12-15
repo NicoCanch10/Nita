@@ -83,6 +83,7 @@ export function generateOpId(): string {
 }
 
 export function getPendingSyncQueue(userId?: string): PendingSyncItem[] {
+  if (typeof localStorage === 'undefined') return [];
   try {
     const raw = localStorage.getItem(PENDING_SYNC_QUEUE_KEY);
     if (!raw) return [];
@@ -99,6 +100,7 @@ export function getPendingSyncQueue(userId?: string): PendingSyncItem[] {
 }
 
 export function savePendingSyncQueue(queue: PendingSyncItem[]): boolean {
+  if (typeof localStorage === 'undefined') return false;
   try {
     localStorage.setItem(PENDING_SYNC_QUEUE_KEY, JSON.stringify(queue));
     return true;
@@ -326,6 +328,7 @@ export function verifyGlobalCategoriesPersisted(
   userId?: string | null,
   isGuest?: boolean
 ): boolean {
+  if (typeof localStorage === 'undefined') return false;
   try {
     if (!Array.isArray(expectedCategories)) return false;
     const { categoriesKey } = resolveStorageKeys(userId, isGuest);
@@ -340,6 +343,9 @@ export function verifyGlobalCategoriesPersisted(
 }
 
 export function loadGlobalCategories(userId?: string | null, isGuest?: boolean): CategoryInfo[] {
+  if (typeof localStorage === 'undefined') {
+    return DEFAULT_CATEGORIES.map(c => ({ ...c }));
+  }
   try {
     const { categoriesKey } = resolveStorageKeys(userId, isGuest);
     if (categoriesKey) {
@@ -362,6 +368,7 @@ export function saveGlobalCategories(
   userId?: string | null, 
   isGuest?: boolean
 ): boolean {
+  if (typeof localStorage === 'undefined') return false;
   try {
     const { categoriesKey } = resolveStorageKeys(userId, isGuest);
     if (!categoriesKey) return false;
@@ -383,6 +390,7 @@ export function verifyExtraIncomeCategoriesPersisted(
   userId?: string | null,
   isGuest?: boolean
 ): boolean {
+  if (typeof localStorage === 'undefined') return false;
   try {
     if (!Array.isArray(expectedCategories)) return false;
     const { extraIncomeCategoriesKey } = resolveStorageKeys(userId, isGuest);
@@ -400,6 +408,9 @@ export function loadExtraIncomeCategories(
   userId?: string | null,
   isGuest?: boolean
 ): CategoryInfo[] {
+  if (typeof localStorage === 'undefined') {
+    return DEFAULT_EXTRA_INCOME_CATEGORIES.map(c => ({ ...c }));
+  }
   try {
     const { extraIncomeCategoriesKey } = resolveStorageKeys(userId, isGuest);
     if (extraIncomeCategoriesKey) {
@@ -422,6 +433,7 @@ export function saveExtraIncomeCategories(
   userId?: string | null,
   isGuest?: boolean
 ): boolean {
+  if (typeof localStorage === 'undefined') return false;
   try {
     const { extraIncomeCategoriesKey } = resolveStorageKeys(userId, isGuest);
     if (!extraIncomeCategoriesKey) return false;
@@ -479,6 +491,9 @@ export function getInitialBudgetState(baseCategories?: CategoryInfo[]): BudgetSt
  * NEVER reads or imports from legacy keys or another identity.
  */
 export function loadBudgetState(userId?: string | null, isGuest?: boolean): BudgetState {
+  if (typeof localStorage === 'undefined') {
+    return getInitialBudgetState();
+  }
   try {
     const { dataKey } = resolveStorageKeys(userId, isGuest);
     const globalCats = loadGlobalCategories(userId, isGuest);
@@ -554,6 +569,7 @@ export function saveBudgetState(
   userId?: string | null, 
   isGuest?: boolean
 ): boolean {
+  if (typeof localStorage === 'undefined') return false;
   try {
     const { dataKey } = resolveStorageKeys(userId, isGuest);
     if (!dataKey) return false; // Do not write if identity is unauthenticated / transitional
@@ -569,6 +585,7 @@ export function saveBudgetState(
  * Utility to inspect legacy storage without modifying it.
  */
 export function checkHasLegacyUnassignedData(): boolean {
+  if (typeof localStorage === 'undefined') return false;
   try {
     const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
     return Boolean(raw && raw.length > 5);
@@ -582,6 +599,9 @@ export function checkHasLegacyUnassignedData(): boolean {
  * Does NOT alter or remove existing keys.
  */
 export function exportLegacyDataBackup(): { appData: string | null; categories: string | null } {
+  if (typeof localStorage === 'undefined') {
+    return { appData: null, categories: null };
+  }
   try {
     return {
       appData: localStorage.getItem(LEGACY_STORAGE_KEY),
@@ -1784,9 +1804,20 @@ export function buildCopiedMonthFromPrevious(params: {
     const clampedDay = Math.min(Math.max(1, day), targetDaysInMonth);
     const copiedDate = `${resolvedYear}-${String(resolvedMonth + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
 
-    return {
+    const rawJarNum = Number(ei.targetJarNumber);
+    const hasExtraDaysInTarget = targetDaysInMonth > 28;
+    const preservedTargetJar =
+      impactTarget === 'jar' &&
+      Number.isInteger(rawJarNum) &&
+      rawJarNum >= 1 &&
+      rawJarNum <= 5 &&
+      (rawJarNum !== 1 || hasExtraDaysInTarget)
+        ? rawJarNum
+        : undefined;
+
+    const copiedItem: ExtraIncome = {
       ...ei,
-      id: `ei_${nowTs}_${idx}_${Math.random().toString(36).substr(2, 4)}`,
+      id: `ei_${nowTs}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
       amount: safeAmount,
       impactTarget,
       category:
@@ -1795,6 +1826,12 @@ export function buildCopiedMonthFromPrevious(params: {
           : fallbackExtraCategory,
       date: copiedDate,
     };
+    if (preservedTargetJar !== undefined) {
+      copiedItem.targetJarNumber = preservedTargetJar;
+    } else {
+      delete copiedItem.targetJarNumber;
+    }
+    return copiedItem;
   });
 
   const copiedIncomeTotal = copiedExtraIncomes.reduce(
@@ -1810,7 +1847,7 @@ export function buildCopiedMonthFromPrevious(params: {
     categories: targetCategories,
     fixedExpenses: (previousMonth.fixedExpenses || []).map((f, idx) => ({
       ...f,
-      id: `f_${nowTs}_${idx}_${Math.random().toString(36).substr(2, 4)}`,
+      id: `f_${nowTs}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
       category: f.category && validCategoryIds.has(f.category) ? f.category : fallbackCategory,
       dueDate:
         typeof f.dueDate === 'number'

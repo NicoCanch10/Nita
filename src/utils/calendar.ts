@@ -383,6 +383,22 @@ export function recalculateMonthIncomeChangeWithJarProtection(params: {
   );
 }
 
+export function computeTotalMonthlyIncome(
+  distributableIncome: number,
+  extraIncomes: ExtraIncome[] = []
+): number {
+  const safeDistributable = Math.max(0, Number(distributableIncome) || 0);
+  const jarSpecificTotal = Array.isArray(extraIncomes)
+    ? extraIncomes
+        .filter(ei => ei && (ei.impactTarget ?? 'jar') === 'jar')
+        .reduce((sum, ei) => {
+          const amt = Number(ei.amount);
+          return sum + (Number.isFinite(amt) && amt >= 0 ? amt : 0);
+        }, 0)
+    : 0;
+  return safeDistributable + jarSpecificTotal;
+}
+
 /**
  * Calculates the exact 5-jar distribution requested by the user:
  * - El mes se divide en 5 frascos:
@@ -408,7 +424,8 @@ export function calculateFiveJars(
     noExtraDaysFormula?: string;
   },
   jarAdjustments?: Record<number, number>,
-  extraIncomes: ExtraIncome[] = []
+  extraIncomes: ExtraIncome[] = [],
+  savingsRate: number = 0
 ): FiveJarsCalculation {
   const daysInMonth = getDaysInMonth(year, month);
   const extraDays = Math.max(0, daysInMonth - 28);
@@ -454,12 +471,58 @@ export function calculateFiveJars(
   const jarExtraIncomes = Array.isArray(extraIncomes)
     ? extraIncomes.filter(ei => ei && (ei.impactTarget ?? 'jar') === 'jar')
     : [];
+  const safeSavingsRate = Number.isFinite(Number(savingsRate))
+    ? Math.min(100, Math.max(0, Number(savingsRate)))
+    : 0;
+  const jarExtraNetFactor = Math.max(0, 1 - safeSavingsRate / 100);
 
   const ranges = getMonthJarRanges(year, month, extraDaysPosition, labels);
+  const activeJarNumbers = new Set(
+    ranges.filter(r => r.daysCount > 0).map(r => r.number)
+  );
+
+  const helperFilterExtraIncomeForJar = (targetRange: MonthJarRange) => {
+    if (targetRange.daysCount <= 0 || targetRange.startDay <= 0 || targetRange.endDay <= 0) {
+      return 0;
+    }
+    return jarExtraIncomes
+      .filter(ei => {
+        const explicitJar = Number(ei.targetJarNumber);
+        if (Number.isInteger(explicitJar) && activeJarNumbers.has(explicitJar)) {
+          return explicitJar === targetRange.number;
+        }
+        if (!ei?.date) return false;
+        const normalizedDate = normalizeIsoDateToMonthBounds(ei.date);
+        if (normalizedDate) {
+          const [expYear, expMonth, expDay] = normalizedDate.split('-').map(Number);
+          return (
+            expYear === year &&
+            expMonth - 1 === month &&
+            expDay >= targetRange.startDay &&
+            expDay <= targetRange.endDay
+          );
+        }
+        const [expYear, expMonth, rawDay] = ei.date.split('-').map(Number);
+        if (!Number.isFinite(expYear) || !Number.isFinite(expMonth) || !Number.isFinite(rawDay)) {
+          return false;
+        }
+        const expDay = Math.min(daysInMonth, Math.max(1, rawDay));
+        return (
+          expYear === year &&
+          expMonth - 1 === month &&
+          expDay >= targetRange.startDay &&
+          expDay <= targetRange.endDay
+        );
+      })
+      .reduce((sum, ei) => {
+        const amt = Number(ei.amount);
+        return sum + (Number.isFinite(amt) && amt >= 0 ? amt * jarExtraNetFactor : 0);
+      }, 0);
+  };
 
   const rawEntries = ranges.map(range => {
     const spent = helperFilterAmount(variableExpenses, range.startDay, range.endDay);
-    const extraIncome = helperFilterAmount(jarExtraIncomes, range.startDay, range.endDay);
+    const extraIncome = helperFilterExtraIncomeForJar(range);
     const overbudgetAdj = (jarAdjustments && jarAdjustments[range.number]) || 0;
     const fixedExpenseAdj =
       (jarAdjustments && jarAdjustments[FIXED_EXPENSE_JAR_OFFSET_KEY_BASE + range.number]) || 0;

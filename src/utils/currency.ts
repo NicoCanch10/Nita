@@ -179,8 +179,9 @@ export function getCategoryInfo(
   const defaultSpanishLabel = CATEGORIES[id]?.label;
   const isUneditedDefaultLabel = !defaultSpanishLabel || base.label.trim() === defaultSpanishLabel;
   const translationKey = isOrphanFallback ? 'other' : id;
-  if (!base.isCustom && isUneditedDefaultLabel && language && language !== 'es') {
-    const langDict = DEFAULT_CATEGORY_TRANSLATIONS[language] || DEFAULT_CATEGORY_TRANSLATIONS.en;
+  const normalizedLang = language ? String(language).trim().toLowerCase().split(/[-_]/)[0] : '';
+  if (!base.isCustom && isUneditedDefaultLabel && normalizedLang && normalizedLang !== 'es') {
+    const langDict = DEFAULT_CATEGORY_TRANSLATIONS[normalizedLang] || DEFAULT_CATEGORY_TRANSLATIONS.en;
     if (langDict && langDict[translationKey]) {
       return { ...base, label: langDict[translationKey] };
     }
@@ -292,9 +293,10 @@ export function getExtraIncomeCategoryInfo(
   const defaultSpanishLabel = EXTRA_INCOME_CATEGORIES[resolvedId]?.label;
   const isUneditedDefaultLabel =
     Boolean(defaultSpanishLabel) && base.label.trim() === defaultSpanishLabel;
-  if (!base.isCustom && isUneditedDefaultLabel && language && language !== 'es') {
+  const normalizedLang = language ? String(language).trim().toLowerCase().split(/[-_]/)[0] : '';
+  if (!base.isCustom && isUneditedDefaultLabel && normalizedLang && normalizedLang !== 'es') {
     const langDict =
-      DEFAULT_EXTRA_INCOME_CATEGORY_TRANSLATIONS[language] ||
+      DEFAULT_EXTRA_INCOME_CATEGORY_TRANSLATIONS[normalizedLang] ||
       DEFAULT_EXTRA_INCOME_CATEGORY_TRANSLATIONS.en;
     if (langDict && langDict[resolvedId]) {
       return { ...base, label: langDict[resolvedId] };

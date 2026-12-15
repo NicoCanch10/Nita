@@ -115,7 +115,7 @@
         },
         "extraIncomes": {
           "type": "array",
-          "description": "List of extra income entries with impactTarget ('jar' or 'income') directing funds to the matching date-range jar or monthly income"
+          "description": "List of extra income entries with impactTarget ('jar' or 'income') and optional targetJarNumber (1..5) directing funds to one specific jar or all jars while counting toward total monthly income"
         },
         "jarAdjustments": {
           "type": ["object", "null"],

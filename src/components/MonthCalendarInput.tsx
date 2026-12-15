@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { Calendar as CalendarIcon, X } from 'lucide-react';
-import { getTranslations, formatNumericDateByLanguage } from '../utils/languages';
+import { getTranslations, formatNumericDateByLanguage, normalizeLanguageCode } from '../utils/languages';
 
 interface CalendarLabels {
   optionalPlaceholder: string;
@@ -80,8 +80,9 @@ export const MonthCalendarInput: React.FC<MonthCalendarInputProps> = ({
   accentColor = 'blue',
   required = false,
 }) => {
-  const t = getTranslations(language);
-  const labels = CALENDAR_LABELS[language] || CALENDAR_LABELS.es;
+  const normalizedLanguage = normalizeLanguageCode(language);
+  const t = getTranslations(normalizedLanguage);
+  const labels = CALENDAR_LABELS[normalizedLanguage] || CALENDAR_LABELS.es;
   const [isOpen, setIsOpen] = useState(false);
   const [coords, setCoords] = useState<{ top: number; left: number; width: number }>({
     top: 0,
@@ -92,6 +93,7 @@ export const MonthCalendarInput: React.FC<MonthCalendarInputProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const pointerDownRef = useRef(false);
+  const pointerResetTimerRef = useRef<number | null>(null);
   const wasOpenOnPointerDownRef = useRef(false);
   const suppressOpenOnFocusRef = useRef(false);
   const lastTabAtRef = useRef(0);
@@ -153,6 +155,10 @@ export const MonthCalendarInput: React.FC<MonthCalendarInputProps> = ({
     window.addEventListener('keydown', handleGlobalTabKeyDown, true);
     return () => {
       window.removeEventListener('keydown', handleGlobalTabKeyDown, true);
+      if (pointerResetTimerRef.current !== null) {
+        window.clearTimeout(pointerResetTimerRef.current);
+        pointerResetTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -274,7 +280,7 @@ export const MonthCalendarInput: React.FC<MonthCalendarInputProps> = ({
       ref={popoverRef}
       role="dialog"
       aria-label={`${monthName} ${year}`}
-      lang={language}
+      lang={normalizedLanguage}
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => {
         e.stopPropagation();
@@ -418,7 +424,7 @@ export const MonthCalendarInput: React.FC<MonthCalendarInputProps> = ({
         onBeforeInput={(e) => e.preventDefault()}
         onPaste={(e) => e.preventDefault()}
         placeholder={labels.optionalPlaceholder}
-        lang={language}
+        lang={normalizedLanguage}
         data-min={monthMinDate}
         data-max={monthMaxDate}
         aria-label={ariaLabel || labels.selectDateAria}
@@ -428,8 +434,12 @@ export const MonthCalendarInput: React.FC<MonthCalendarInputProps> = ({
         onPointerDown={() => {
           pointerDownRef.current = true;
           wasOpenOnPointerDownRef.current = isOpen;
-          window.setTimeout(() => {
+          if (pointerResetTimerRef.current !== null) {
+            window.clearTimeout(pointerResetTimerRef.current);
+          }
+          pointerResetTimerRef.current = window.setTimeout(() => {
             pointerDownRef.current = false;
+            pointerResetTimerRef.current = null;
           }, 300);
         }}
         onFocus={(e) => {

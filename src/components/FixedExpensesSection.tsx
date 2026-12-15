@@ -11,7 +11,7 @@ import {
   computeFormattedCaretIndex,
 } from '../utils/currency';
 export { parseAmountInput } from '../utils/currency';
-import { getTranslations, getSyllableHyphenationLocale } from '../utils/languages';
+import { getTranslations, getSyllableHyphenationLocale, normalizeLanguageCode } from '../utils/languages';
 import { CategoryManagerModal } from './CategoryManagerModal';
 import { MonthCalendarInput } from './MonthCalendarInput';
 import { 
@@ -255,13 +255,13 @@ export const FixedExpensesSection: React.FC<FixedExpensesSectionProps> = ({
       const matchesSearch = expName.toLowerCase().includes(searchQuery.toLowerCase().trim());
       return matchesFilter && matchesSearch;
     })
-    .sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || ''), undefined, { sensitivity: 'base' }));
+    .sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || ''), normalizeLanguageCode(language), { sensitivity: 'base' }));
 
   // Sort categories alphabetically for dropdown selector
   const sortedCategories = [...(categories || [])].sort((a, b) => {
     const labelA = getCategoryInfo(a.id, categories, language).label;
     const labelB = getCategoryInfo(b.id, categories, language).label;
-    return labelA.localeCompare(labelB, undefined, { sensitivity: 'base' });
+    return labelA.localeCompare(labelB, normalizeLanguageCode(language), { sensitivity: 'base' });
   });
 
   const totalFixed = safeExpenses.reduce((sum, e) => sum + (Number(e?.amount) || 0), 0);
@@ -312,7 +312,7 @@ export const FixedExpensesSection: React.FC<FixedExpensesSectionProps> = ({
           <div className="text-center md:text-left">
             <span className="text-slate-400 dark:text-slate-500 block text-2xs uppercase tracking-wider font-semibold">{t.paidStatus}</span>
             <span className="text-emerald-700 dark:text-emerald-400 font-black text-xs sm:text-sm">
-              {paidCount} / {expenses.length}
+              {paidCount} / {safeExpenses.length}
             </span>
           </div>
         </div>

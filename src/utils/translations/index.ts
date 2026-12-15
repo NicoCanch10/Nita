@@ -50,22 +50,36 @@ function resolveLanguageStorageKey(userId?: string | null, isGuest?: boolean): s
   return LANGUAGE_STORAGE_KEY;
 }
 
+export function normalizeLanguageCode(code?: string | null): string {
+  const raw = String(code || '').trim().toLowerCase();
+  if (!raw) return 'es';
+  if (TRANSLATION_MAP[raw]) return raw;
+  const base = raw.split(/[-_]/)[0];
+  return TRANSLATION_MAP[base] ? base : 'es';
+}
+
 export function loadSelectedLanguage(userId?: string | null, isGuest?: boolean): string {
-  if (typeof window === 'undefined') return 'es';
-  const key = resolveLanguageStorageKey(userId, isGuest);
-  const saved = localStorage.getItem(key) || 'es';
-  return TRANSLATION_MAP[saved] ? saved : 'es';
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return 'es';
+  try {
+    const key = resolveLanguageStorageKey(userId, isGuest);
+    const saved = localStorage.getItem(key) || 'es';
+    return normalizeLanguageCode(saved);
+  } catch {
+    return 'es';
+  }
 }
 
 export function saveSelectedLanguage(code: string, userId?: string | null, isGuest?: boolean): void {
-  if (typeof window === 'undefined') return;
-  const key = resolveLanguageStorageKey(userId, isGuest);
-  localStorage.setItem(key, code);
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+  try {
+    const key = resolveLanguageStorageKey(userId, isGuest);
+    localStorage.setItem(key, normalizeLanguageCode(code));
+  } catch {
+    // Ignore storage quota or private mode restrictions
+  }
 }
 
 export function getTranslations(code: string): Translations {
-  if (TRANSLATION_MAP[code]) {
-    return TRANSLATION_MAP[code];
-  }
-  return ES_TRANSLATIONS;
+  const normalized = normalizeLanguageCode(code);
+  return TRANSLATION_MAP[normalized] || ES_TRANSLATIONS;
 }

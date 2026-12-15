@@ -14,6 +14,7 @@ import {
   formatDateByLanguage, 
   getTranslations,
   getSyllableHyphenationLocale,
+  normalizeLanguageCode,
 } from '../utils/languages';
 import { CategoryManagerModal } from './CategoryManagerModal';
 import { MonthCalendarInput } from './MonthCalendarInput';
@@ -246,10 +247,10 @@ export const DailyExpensesSection: React.FC<DailyExpensesSectionProps> = ({
   };
 
   // Sort categories alphabetically for dropdown selector
-  const sortedCategories = [...categories].sort((a, b) => {
+  const sortedCategories = [...(categories || [])].sort((a, b) => {
     const labelA = getCategoryInfo(a.id, categories, language).label;
     const labelB = getCategoryInfo(b.id, categories, language).label;
-    return labelA.localeCompare(labelB, undefined, { sensitivity: 'base' });
+    return labelA.localeCompare(labelB, normalizeLanguageCode(language), { sensitivity: 'base' });
   });
 
   const safeExpenses = Array.isArray(expenses) ? expenses : [];
@@ -592,7 +593,7 @@ export const DailyExpensesSection: React.FC<DailyExpensesSectionProps> = ({
       {/* Centered Edit Variable Expense Modal */}
       {(() => {
         const editingExpense = editingExpenseId
-          ? expenses.find((e) => e && e.id === editingExpenseId) || null
+          ? safeExpenses.find((e) => e && e.id === editingExpenseId) || null
           : null;
         if (!editingExpense) return null;
 

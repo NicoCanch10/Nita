@@ -1,4 +1,5 @@
 import { FixedExpense } from '../types/budget';
+import { normalizeLanguageCode } from './languages';
 
 export interface DueDateAlertSettings {
   enabled: boolean;
@@ -23,7 +24,7 @@ function resolvePreferenceScopedKey(baseKey: string, userId?: string | null, isG
 }
 
 export function loadAlertSettings(userId?: string | null, isGuest?: boolean): DueDateAlertSettings {
-  if (typeof window === 'undefined') return DEFAULT_ALERT_SETTINGS;
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return DEFAULT_ALERT_SETTINGS;
   try {
     const scopedKey = resolvePreferenceScopedKey(ALERT_SETTINGS_KEY, userId, isGuest);
     const raw = localStorage.getItem(scopedKey);
@@ -57,7 +58,7 @@ export function loadAlertSettings(userId?: string | null, isGuest?: boolean): Du
 }
 
 export function saveAlertSettings(settings: DueDateAlertSettings, userId?: string | null, isGuest?: boolean): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
   try {
     const sanitized: DueDateAlertSettings = {
       enabled: Boolean(settings.enabled),
@@ -71,36 +72,37 @@ export function saveAlertSettings(settings: DueDateAlertSettings, userId?: strin
 }
 
 export function getAlertSettingsDescription(settings: DueDateAlertSettings, language: string = 'es'): string {
+  const lang = normalizeLanguageCode(language);
   if (!settings.enabled) {
-    if (language === 'ca') return 'Alertes de venciment desactivades';
-    if (language === 'pt') return 'Avisos de vencimento desativados';
-    if (language === 'fr') return 'Alertes d\'échéance désactivées';
-    if (language === 'it') return 'Avvisi di scadenza disattivati';
-    if (language === 'de') return 'Fälligkeitserinnerungen deaktiviert';
-    return language === 'es' ? 'Alertas de vencimiento desactivadas' : 'Due date alerts are disabled';
+    if (lang === 'ca') return 'Alertes de venciment desactivades';
+    if (lang === 'pt') return 'Avisos de vencimento desativados';
+    if (lang === 'fr') return 'Alertes d\'échéance désactivées';
+    if (lang === 'it') return 'Avvisi di scadenza disattivati';
+    if (lang === 'de') return 'Fälligkeitserinnerungen deaktiviert';
+    return lang === 'es' ? 'Alertas de vencimiento desactivadas' : 'Due date alerts are disabled';
   }
   if (settings.daysInAdvance <= 0) {
-    if (language === 'ca') return 'El mateix dia del venciment';
-    if (language === 'pt') return 'No próprio dia do vencimento';
-    if (language === 'fr') return 'Le jour même de l\'échéance';
-    if (language === 'it') return 'Il giorno stesso della scadenza';
-    if (language === 'de') return 'Am Fälligkeitstag';
-    return language === 'es' ? 'El mismo día del vencimiento' : 'On the due date';
+    if (lang === 'ca') return 'El mateix dia del venciment';
+    if (lang === 'pt') return 'No próprio dia do vencimento';
+    if (lang === 'fr') return 'Le jour même de l\'échéance';
+    if (lang === 'it') return 'Il giorno stesso della scadenza';
+    if (lang === 'de') return 'Am Fälligkeitstag';
+    return lang === 'es' ? 'El mismo día del vencimiento' : 'On the due date';
   }
   if (settings.daysInAdvance === 1) {
-    if (language === 'ca') return '1 dia abans i el mateix dia';
-    if (language === 'pt') return '1 dia antes e no mesmo dia';
-    if (language === 'fr') return '1 jour avant et le jour même';
-    if (language === 'it') return '1 giorno prima e il giorno stesso';
-    if (language === 'de') return '1 Tag vorher und am Fälligkeitstag';
-    return language === 'es' ? '1 día antes y el mismo día' : '1 day before and on due date';
+    if (lang === 'ca') return '1 dia abans i el mateix dia';
+    if (lang === 'pt') return '1 dia antes e no mesmo dia';
+    if (lang === 'fr') return '1 jour avant et le jour même';
+    if (lang === 'it') return '1 giorno prima e il giorno stesso';
+    if (lang === 'de') return '1 Tag vorher und am Fälligkeitstag';
+    return lang === 'es' ? '1 día antes y el mismo día' : '1 day before and on due date';
   }
-  if (language === 'ca') return `${settings.daysInAdvance} dies abans i el mateix dia`;
-  if (language === 'pt') return `${settings.daysInAdvance} dias antes e no mesmo dia`;
-  if (language === 'fr') return `${settings.daysInAdvance} jours avant et le jour même`;
-  if (language === 'it') return `${settings.daysInAdvance} giorni prima e il giorno stesso`;
-  if (language === 'de') return `${settings.daysInAdvance} Tage vorher und am Fälligkeitstag`;
-  return language === 'es'
+  if (lang === 'ca') return `${settings.daysInAdvance} dies abans i el mateix dia`;
+  if (lang === 'pt') return `${settings.daysInAdvance} dias antes e no mesmo dia`;
+  if (lang === 'fr') return `${settings.daysInAdvance} jours avant et le jour même`;
+  if (lang === 'it') return `${settings.daysInAdvance} giorni prima e il giorno stesso`;
+  if (lang === 'de') return `${settings.daysInAdvance} Tage vorher und am Fälligkeitstag`;
+  return lang === 'es'
     ? `${settings.daysInAdvance} días antes y el mismo día`
     : `${settings.daysInAdvance} days before and on due date`;
 }
@@ -160,7 +162,8 @@ export function getExpenseNotifications(
 
   const daysInAdvance = Math.min(30, Math.max(1, settings.daysInAdvance));
   const notifications: ExpenseNotification[] = [];
-  const monthNames = MONTH_NAMES_MAP[language] || MONTH_NAMES_MAP['es'];
+  const normalizedLanguage = normalizeLanguageCode(language);
+  const monthNames = MONTH_NAMES_MAP[normalizedLanguage] || MONTH_NAMES_MAP['es'];
 
   // Determine the target year and month for the primary active expenses
   const mainYear = year !== undefined && year !== null ? year : currentRealYear;
@@ -251,7 +254,7 @@ export function getExpenseNotifications(
         dueDate: expense.dueDate,
         type: 'today',
         daysLeft: 0,
-        message: formatDueToday(language),
+        message: formatDueToday(normalizedLanguage),
         targetYear: expYear,
         targetMonth: expMonth,
         monthKey: mKey,
@@ -267,7 +270,7 @@ export function getExpenseNotifications(
         dueDate: expense.dueDate,
         type: diff === 3 ? 'in_3_days' : 'upcoming',
         daysLeft: diff,
-        message: formatUpcoming(diff, language),
+        message: formatUpcoming(diff, normalizedLanguage),
         targetYear: expYear,
         targetMonth: expMonth,
         monthKey: mKey,
@@ -284,7 +287,7 @@ export function getExpenseNotifications(
         dueDate: expense.dueDate,
         type: 'overdue',
         daysLeft: diff,
-        message: formatOverdue(Math.abs(diff), language),
+        message: formatOverdue(Math.abs(diff), normalizedLanguage),
         targetYear: expYear,
         targetMonth: expMonth,
         monthKey: mKey,
@@ -314,7 +317,7 @@ export function getExpenseNotifications(
  * Request native browser/device notification permissions
  */
 export async function requestNotificationPermission(): Promise<NotificationPermission> {
-  if (!('Notification' in window)) {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'denied';
   }
   if (Notification.permission === 'granted') {
@@ -327,7 +330,7 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
  * Send a native notification to the user's OS/device
  */
 export function sendBrowserNotification(title: string, body: string): void {
-  if (!('Notification' in window) || Notification.permission !== 'granted') {
+  if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') {
     return;
   }
 
@@ -344,6 +347,32 @@ export function sendBrowserNotification(title: string, body: string): void {
 }
 
 /**
+ * Removes stale daily browser-notification dedup keys (dates other than todayStr)
+ */
+export function pruneStaleBrowserNotificationKeys(todayStr: string): number {
+  if (typeof localStorage === 'undefined') return 0;
+  let removed = 0;
+  try {
+    const keysToDelete: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith('nita_notif_')) continue;
+      const match = /^nita_notif_.+_(\d{4}-\d{2}-\d{2})(?:_|$)/.exec(key);
+      if (match && match[1] !== todayStr) {
+        keysToDelete.push(key);
+      }
+    }
+    for (const key of keysToDelete) {
+      localStorage.removeItem(key);
+      removed++;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return removed;
+}
+
+/**
  * Checks and triggers native notifications once per day per expense
  */
 export function checkAndNotifyBrowser(
@@ -354,18 +383,27 @@ export function checkAndNotifyBrowser(
   isGuest?: boolean,
   referenceDate?: Date
 ): void {
-  if (!settings.enabled || !('Notification' in window) || Notification.permission !== 'granted') {
+  if (
+    !settings.enabled ||
+    typeof window === 'undefined' ||
+    typeof localStorage === 'undefined' ||
+    !('Notification' in window) ||
+    Notification.permission !== 'granted'
+  ) {
     return;
   }
 
   const now = referenceDate ?? new Date();
   const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  pruneStaleBrowserNotificationKeys(todayStr);
+
   const maxDays = Math.min(30, Math.max(1, settings.daysInAdvance));
+  const normalizedLanguage = normalizeLanguageCode(language);
 
   const formatBrowserNotif = (item: ExpenseNotification): { title: string; body: string } => {
     const d = item.daysLeft;
     if (d === 0) {
-      switch (language) {
+      switch (normalizedLanguage) {
         case 'en': return { title: `🚨 Due today: ${item.name}`, body: `"${item.name}" is due today (Day ${item.dueDate}). Open NITA to manage it.` };
         case 'ca': return { title: `🚨 Venç avui: ${item.name}`, body: `La despesa "${item.name}" venç avui (Dia ${item.dueDate}). Entra a NITA per gestionar-la.` };
         case 'pt': return { title: `🚨 Vence hoje: ${item.name}`, body: `A despesa "${item.name}" vence hoje (Dia ${item.dueDate}). Acesse o NITA para gerenciá-la.` };
@@ -375,7 +413,7 @@ export function checkAndNotifyBrowser(
         default: return { title: `🚨 Vence hoy: ${item.name}`, body: `El gasto "${item.name}" vence hoy (Día ${item.dueDate}). Ingresa a NITA para gestionarlo.` };
       }
     }
-    switch (language) {
+    switch (normalizedLanguage) {
       case 'en': return { title: `⏰ Reminder (${d === 1 ? '1 day' : `${d} days`}): ${item.name}`, body: `"${item.name}" is due in ${d} day(s) (Day ${item.dueDate}).` };
       case 'ca': return { title: `⏰ Avís (${d === 1 ? '1 dia' : `${d} dies`}): ${item.name}`, body: `La despesa "${item.name}" vencerà d'aquí a ${d} dia/es (Dia ${item.dueDate}).` };
       case 'pt': return { title: `⏰ Aviso (${d === 1 ? '1 dia' : `${d} dias`}): ${item.name}`, body: `A despesa "${item.name}" vencerá em ${d} dia(s) (Dia ${item.dueDate}).` };
@@ -391,13 +429,17 @@ export function checkAndNotifyBrowser(
     if (item.daysLeft < 0 || item.daysLeft > maxDays) return;
 
     const storageKey = resolvePreferenceScopedKey(`nita_notif_${item.expenseId}_${item.daysLeft}_${todayStr}`, userId, isGuest);
-    if (localStorage.getItem(storageKey)) {
-      return; // Already notified today
-    }
+    try {
+      if (localStorage.getItem(storageKey)) {
+        return; // Already notified today
+      }
 
-    const { title, body } = formatBrowserNotif(item);
-    sendBrowserNotification(title, body);
-    localStorage.setItem(storageKey, 'true');
+      const { title, body } = formatBrowserNotif(item);
+      sendBrowserNotification(title, body);
+      localStorage.setItem(storageKey, 'true');
+    } catch {
+      // Ignore storage access errors
+    }
   });
 }
 
@@ -412,7 +454,7 @@ export interface DismissedPreventiveRecord {
 }
 
 function loadDismissedPreventiveAlerts(userId?: string | null, isGuest?: boolean): Record<string, DismissedPreventiveRecord> {
-  if (typeof window === 'undefined') return {};
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return {};
   try {
     const scopedKey = resolvePreferenceScopedKey(DISMISSED_PREVENTIVE_KEY, userId, isGuest);
     const raw = localStorage.getItem(scopedKey);
@@ -435,7 +477,7 @@ export function isPreventiveAlertDismissed(
   userId?: string | null,
   isGuest?: boolean
 ): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return false;
   try {
     const alerts = loadDismissedPreventiveAlerts(userId, isGuest);
     const key = `${year}_${month}_${expenseId}_due_${dueDate}`;
@@ -456,7 +498,7 @@ export function dismissPreventiveAlert(
   userId?: string | null,
   isGuest?: boolean
 ): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
   try {
     const scopedKey = resolvePreferenceScopedKey(DISMISSED_PREVENTIVE_KEY, userId, isGuest);
     const alerts = loadDismissedPreventiveAlerts(userId, isGuest);
@@ -490,7 +532,7 @@ const PUSH_PROMPT_DISMISSED_KEY = 'nita_push_prompt_dismissed_v1';
  * Checks whether the user has closed/dismissed the browser push notification prompt banner.
  */
 export function isPushPromptDismissed(userId?: string | null, isGuest?: boolean): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return false;
   try {
     const scopedKey = resolvePreferenceScopedKey(PUSH_PROMPT_DISMISSED_KEY, userId, isGuest);
     return localStorage.getItem(scopedKey) === 'true';
@@ -503,7 +545,7 @@ export function isPushPromptDismissed(userId?: string | null, isGuest?: boolean)
  * Persists dismissal of the browser push notification prompt banner for the active profile.
  */
 export function dismissPushPrompt(userId?: string | null, isGuest?: boolean): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
   try {
     const scopedKey = resolvePreferenceScopedKey(PUSH_PROMPT_DISMISSED_KEY, userId, isGuest);
     localStorage.setItem(scopedKey, 'true');

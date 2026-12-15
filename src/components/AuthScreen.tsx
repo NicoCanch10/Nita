@@ -334,6 +334,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <button
               type="button"
               onClick={() => setLocalSuccess(null)}
+              title={t.dismissAlert}
+              aria-label={t.dismissAlert}
               className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-3xs font-semibold cursor-pointer shrink-0"
             >
               ✕
@@ -354,6 +356,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 setLocalError(null);
                 clearAuthError();
               }}
+              title={t.dismissAlert}
+              aria-label={t.dismissAlert}
               className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-3xs font-semibold cursor-pointer shrink-0"
             >
               ✕
@@ -491,6 +495,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
+                      aria-label={t.authPasswordLabel}
                       className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
                     >
                       {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -759,6 +764,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
+                    aria-label={t.authPasswordLabel}
                     className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}

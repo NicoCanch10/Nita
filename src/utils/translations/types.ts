@@ -113,6 +113,8 @@ export interface Translations {
   extraIncomeImpactIncomeLabel: string;
   extraIncomeImpactJarHint: string;
   extraIncomeImpactIncomeHint: string;
+  extraIncomeSelectJarLabel: string;
+  extraIncomeSelectJarPlaceholder: string;
   
   // Due Alert Banner & Notifications
   alertDueTodayTitle: string;
@@ -258,6 +260,8 @@ export interface Translations {
   accountSyncTitle: string;
   statusOnlineBadge: string;
   statusOfflineBadge: string;
+  statusSyncErrorBadge: string;
+  statusPendingSyncBadge: string;
   statusLocalModeBadge: string;
   accountUserLabel: string;
   accountUserFallback: string;
@@ -265,6 +269,8 @@ export interface Translations {
   accountStatusLabel: string;
   accountSyncActive: string;
   accountSavedLocal: string;
+  accountSyncError: string;
+  accountPendingSyncStatus: string;
   accountSyncingCloud: string;
   accountSyncNowBtn: string;
   accountChangePasswordBtn: string;

@@ -119,13 +119,14 @@ service cloud.firestore {
 
     function isValidExtraIncomeItem(i) {
       return i is map
-        && i.keys().hasOnly(['id', 'amount', 'category', 'date', 'description', 'impactTarget'])
+        && i.keys().hasOnly(['id', 'amount', 'category', 'date', 'description', 'impactTarget', 'targetJarNumber'])
         && i.id.matches('(?s)^.{1,64}$')
         && i.amount is number && i.amount >= 0
         && i.category.matches('(?s)^.{0,64}$')
         && i.date.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
         && (!('description' in i) || i.description.matches('(?s)^.{0,200}$'))
-        && i.get('impactTarget', 'jar') in ['jar', 'income'];
+        && i.get('impactTarget', 'jar') in ['jar', 'income']
+        && (!('targetJarNumber' in i) || (i.targetJarNumber is int && i.targetJarNumber >= 1 && i.targetJarNumber <= 5));
     }
 
     function areValidCategorySamples(l) {

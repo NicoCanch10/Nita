@@ -95,18 +95,25 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
     }
   }, [permission, notifications, alertSettings, language, userId, isGuestMode]);
 
-  // Close on outside click
+  // Close on outside click or Escape
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setIsOpen(false);
       }
     }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setIsOpen(false);
+      }
+    }
     if (isOpen) {
       document.addEventListener('mousedown', handleClickOutside);
+      window.addEventListener('keydown', handleKeyDown);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen]);
 
@@ -154,7 +161,11 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
 
       {/* Dropdown Panel - Centered on mobile device screen */}
       {isOpen && (
-        <div className="fixed inset-x-3 top-16 mx-auto max-w-sm sm:max-w-none sm:w-96 sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:mx-0 bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150 transition-colors">
+        <div
+          role="dialog"
+          aria-label={t.notificationsTitle}
+          className="fixed inset-x-3 top-16 mx-auto max-w-sm sm:max-w-none sm:w-96 sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:mx-0 bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150 transition-colors"
+        >
           
           {/* Header */}
           <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-900">
@@ -175,6 +186,8 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
             <button
               type="button"
               onClick={() => setIsOpen(false)}
+              title={t.closeModal}
+              aria-label={t.closeModal}
               className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg cursor-pointer"
             >
               <X className="w-4 h-4" />

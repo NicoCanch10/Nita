@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { CategoryInfo } from '../types/budget';
 import { getTranslations } from '../utils/languages';
 import { getCategoryInfo, CATEGORIES } from '../utils/currency';
@@ -44,6 +44,22 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   const [newCatColor, setNewCatColor] = useState('#6366f1');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingLabel, setEditingLabel] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (editingId) {
+          setEditingId(null);
+          setEditingLabel('');
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, editingId, onClose]);
 
   if (!isOpen) return null;
 
@@ -91,8 +107,17 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh] transition-colors">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="nita-category-manager-title"
+      onClick={onClose}
+    >
+      <div
+        className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh] transition-colors"
+        onClick={(e) => e.stopPropagation()}
+      >
         
         {/* Modal Header */}
         <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-white dark:bg-slate-900">
@@ -101,7 +126,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
               <Palette className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+              <h3 id="nita-category-manager-title" className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
                 {t.catManagerTitle} {titleContext ? `(${titleContext})` : ''}
               </h3>
               <p className="text-2xs text-slate-500 dark:text-slate-400 truncate">
@@ -150,6 +175,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                       disabled={isAtCategoryLimit}
                       value={newCatColor}
                       onChange={(e) => setNewCatColor(e.target.value)}
+                      aria-label={t.chooseColor}
                       className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent disabled:cursor-not-allowed"
                     />
                   </div>
@@ -214,6 +240,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                           onChange={(e) => onUpdateCategoryColor(cat.id, e.target.value)}
                           className="w-7 h-7 rounded-lg cursor-pointer border-0 bg-transparent"
                           title={catInfo.label}
+                          aria-label={`${t.chooseColor} ${catInfo.label}`}
                         />
                       </div>
 
@@ -226,8 +253,12 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                             onChange={(e) => setEditingLabel(e.target.value)}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter') handleSaveEditCategory(cat.id);
-                              if (e.key === 'Escape') handleCancelEditCategory();
+                              if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                handleCancelEditCategory();
+                              }
                             }}
+                            aria-label={t.catNamePlaceholder}
                             className="bg-white dark:bg-slate-800 border border-indigo-500 rounded-lg px-2.5 py-1 text-xs text-slate-900 dark:text-white font-bold w-full focus:outline-hidden"
                             autoFocus
                           />
@@ -236,6 +267,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                             onClick={() => handleSaveEditCategory(cat.id)}
                             className="p-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg cursor-pointer shrink-0"
                             title={t.saveChanges}
+                            aria-label={t.saveChanges}
                           >
                             <Check className="w-3.5 h-3.5" />
                           </button>
@@ -244,6 +276,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                             onClick={handleCancelEditCategory}
                             className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg cursor-pointer shrink-0"
                             title={t.cancel}
+                            aria-label={t.cancel}
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -264,6 +297,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                             onClick={() => startEditCategory(cat)}
                             className="p-1 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-lg transition-colors cursor-pointer shrink-0"
                             title={catInfo.label}
+                            aria-label={catInfo.label}
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
@@ -278,6 +312,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                             type="button"
                             onClick={() => onDeleteCategory(cat.id)}
                             title={t.deleteExpense}
+                            aria-label={`${t.deleteExpense}: ${catInfo.label}`}
                             className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />

@@ -43,6 +43,7 @@ interface HeaderProps {
   language?: string;
   onLanguageChange?: (code: string) => void;
   syncStatus?: 'idle' | 'syncing' | 'synced' | 'error' | 'offline' | 'unauthenticated';
+  unresolvedConflictCount?: number;
   nextMonthExpenses?: FixedExpense[];
   nextMonthYear?: number;
   nextMonth?: number;
@@ -77,7 +78,8 @@ export const Header: React.FC<HeaderProps> = ({
   onAlertSettingsChange,
   language,
   onLanguageChange,
-  syncStatus: _syncStatus = 'idle',
+  syncStatus = 'idle',
+  unresolvedConflictCount = 0,
   nextMonthExpenses,
   nextMonthYear,
   nextMonth,
@@ -255,6 +257,8 @@ export const Header: React.FC<HeaderProps> = ({
               onForceCleanReload={onForceCleanReload}
               onManualSync={onManualSync}
               isSyncingManual={isSyncingManual}
+              syncStatus={syncStatus}
+              unresolvedConflictCount={unresolvedConflictCount}
             />
 
           </div>

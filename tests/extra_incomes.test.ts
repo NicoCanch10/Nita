@@ -21,7 +21,7 @@ const mockStorage = new Map<string, string>();
   },
 };
 
-import { calculateFiveJars } from '../src/utils/calendar';
+import { calculateFiveJars, computeTotalMonthlyIncome } from '../src/utils/calendar';
 import {
   createFreshMonthData,
   enqueuePendingExtraIncomeCategories,
@@ -676,12 +676,12 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
     );
   });
 
-  test('9. Selector de destino en ExtraIncomesSection (Frasco vs Ingreso Mensual), filtrado en calculateFiveJars y persistencia Firestore', () => {
-    // a. Modal de carga incluye el 4to recuadro con ambas opciones (Frasco de la semana / Ingreso Mensual)
+  test('9. Selector de destino en ExtraIncomesSection (Todos los frascos vs Un frasco en particular), computeTotalMonthlyIncome, targetJarNumber y persistencia Firestore', () => {
+    // a. Modal de carga incluye el selector con "Todos los frascos" (por defecto) y "Un frasco en particular"
     const addModalHtml = renderToStaticMarkup(
       React.createElement(ExtraIncomesSection, {
         extraIncomes: [
-          { id: 'ei_jar', description: '', amount: 5000, category: 'extra_interest', date: '2026-10-12', impactTarget: 'jar' },
+          { id: 'ei_jar', description: '', amount: 5000, category: 'extra_interest', date: '2026-10-12', impactTarget: 'jar', targetJarNumber: 4 },
           { id: 'ei_inc', description: '', amount: 25000, category: 'extra_sale', date: '2026-10-14', impactTarget: 'income' },
         ],
         categories: DEFAULT_EXTRA_INCOME_CATEGORIES,
@@ -702,12 +702,28 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
     );
     assert.ok(addModalHtml.includes('data-testid="extra-income-impact-selector"'));
     assert.ok(addModalHtml.includes('Impacta en'));
-    assert.ok(addModalHtml.includes('Frasco de la semana'));
-    assert.ok(addModalHtml.includes('Ingreso Mensual'));
+    assert.ok(addModalHtml.includes('Todos los frascos'));
+    assert.ok(addModalHtml.includes('Un frasco en particular'));
     assert.ok(addModalHtml.includes('data-testid="extra-income-impact-badge"'));
+    // El menú desplegable para elegir un frasco individual siempre está visible con su placeholder y los frascos del mes
+    assert.ok(addModalHtml.includes('data-testid="extra-income-target-jar-select"'));
+    assert.ok(addModalHtml.includes('Elegir un frasco individual...'));
+    assert.ok(addModalHtml.includes('Semana 1'));
+    assert.ok(addModalHtml.includes('Semana 4'));
+    assert.ok(addModalHtml.includes('Días Extras'));
+    assert.equal(addModalHtml.includes('Días 1 al 7'), false);
+    // La lista muestra el frasco explícito (targetJarNumber: 4 -> Semana 3) en lugar del frasco de la fecha (2026-10-12 -> Semana 2)
+    assert.ok(addModalHtml.includes('Semana 3'));
 
-    // b. calculateFiveJars sólo suma al frasco los ingresos con impactTarget 'jar' (o legacy undefined)
-    // y excluye los que van a 'income' para no duplicar con el ingreso mensual
+    // b. computeTotalMonthlyIncome siempre suma TODOS los ingresos del mes ('income' + 'jar')
+    const totalMonthly = computeTotalMonthlyIncome(400000, [
+      { id: 'ei_1', description: '', amount: 400000, category: 'extra_salary', date: '2026-10-01', impactTarget: 'income' },
+      { id: 'ei_2', description: '', amount: 50000, category: 'extra_sale', date: '2026-10-10', impactTarget: 'jar', targetJarNumber: 5 },
+      { id: 'ei_3', description: '', amount: 15000, category: 'extra_interest', date: '2026-10-12' },
+    ]);
+    assert.equal(totalMonthly, 465000);
+
+    // c. calculateFiveJars enruta por targetJarNumber explícito o por fecha si se omite, y excluye los de 'income'
     const calc = calculateFiveJars(
       2026,
       9,
@@ -719,28 +735,61 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
       undefined,
       [
         { id: 'ei_legacy', description: '', amount: 5000, category: 'extra_interest', date: '2026-10-10' },
-        { id: 'ei_jar', description: '', amount: 10000, category: 'extra_sale', date: '2026-10-10', impactTarget: 'jar' },
+        { id: 'ei_jar_explicit', description: '', amount: 10000, category: 'extra_sale', date: '2026-10-10', impactTarget: 'jar', targetJarNumber: 5 },
         { id: 'ei_income', description: '', amount: 50000, category: 'extra_gift', date: '2026-10-10', impactTarget: 'income' },
       ]
     );
     const week2 = calc.jars.find(j => j.number === 3)!;
-    assert.equal(week2.extraIncome, 15000);
+    const week4 = calc.jars.find(j => j.number === 5)!;
+    assert.equal(week2.extraIncome, 5000);
+    assert.equal(week4.extraIncome, 10000);
     assert.equal(calc.totalExtraIncome, 15000);
     assert.equal(week2.amount, 70000);
-    assert.equal(week2.remaining, 85000);
+    assert.equal(week2.remaining, 75000);
+    assert.equal(week4.remaining, 80000);
 
-    // c. Sanitización, parseo y comparación conservan impactTarget sin falsos positivos de conflicto en legacy
-    const cleanedIncome = cleanExtraIncome({ id: 'ei_inc', description: '', amount: 25000, category: 'extra_sale', date: '2026-10-14', impactTarget: 'income' });
+    // d. Conservación monetaria con savingsRate > 0 y fallback cuando targetJarNumber = 1 en febrero de 28 días
+    const calcFebWithSavings = calculateFiveJars(
+      2026,
+      1, // Febrero 2026 (28 días, Frasco 1 tiene 0 días)
+      280000, // 280000 distributivo después de 10% ahorro
+      'remaining',
+      [],
+      'end',
+      undefined,
+      undefined,
+      [
+        { id: 'ei_feb_jar1', description: '', amount: 20000, category: 'extra_sale', date: '2026-02-10', impactTarget: 'jar', targetJarNumber: 1 },
+      ],
+      10
+    );
+    const febWeek2 = calcFebWithSavings.jars.find(j => j.number === 3)!;
+    // 20000 * (1 - 0.10) = 18000 en el frasco de la fecha (Frasco 3) sin alterar los demás frascos
+    assert.equal(febWeek2.extraIncome, 18000);
+    assert.equal(calcFebWithSavings.totalExtraIncome, 18000);
+
+    // e. Sanitización, parseo y comparación conservan targetJarNumber sólo para impactTarget === 'jar'
+    const cleanedIncomeWithTarget = cleanExtraIncome({ id: 'ei_inc', description: '', amount: 25000, category: 'extra_sale', date: '2026-10-14', impactTarget: 'income', targetJarNumber: 3 });
+    const cleanedJarWithTarget = cleanExtraIncome({ id: 'ei_jar', description: '', amount: 12000, category: 'extra_sale', date: '2026-10-14', impactTarget: 'jar', targetJarNumber: 5 });
     const cleanedLegacy = cleanExtraIncome({ id: 'ei_leg', description: '', amount: 5000, category: 'extra_interest', date: '2026-10-10' });
-    assert.equal(cleanedIncome.impactTarget, 'income');
+    assert.equal(cleanedIncomeWithTarget.impactTarget, 'income');
+    assert.equal(cleanedIncomeWithTarget.targetJarNumber, undefined);
+    assert.equal(cleanedJarWithTarget.impactTarget, 'jar');
+    assert.equal(cleanedJarWithTarget.targetJarNumber, 5);
     assert.equal(cleanedLegacy.impactTarget, 'jar');
+    assert.equal(cleanedLegacy.targetJarNumber, undefined);
 
     const parsed = parseExtraIncomes([
-      { id: 'ei_inc', date: '2026-10-14', description: '', amount: 25000, category: 'extra_sale', impactTarget: 'income' },
-      { id: 'ei_bad', date: '2026-10-14', description: '', amount: 1000, category: 'extra_sale', impactTarget: 'invalid' },
+      { id: 'ei_inc', date: '2026-10-14', description: '', amount: 25000, category: 'extra_sale', impactTarget: 'income', targetJarNumber: 2 },
+      { id: 'ei_bad', date: '2026-10-14', description: '', amount: 1000, category: 'extra_sale', impactTarget: 'invalid', targetJarNumber: 9 },
+      { id: 'ei_ok', date: '2026-10-14', description: '', amount: 5000, category: 'extra_sale', impactTarget: 'jar', targetJarNumber: 4 },
     ]);
     assert.equal(parsed[0].impactTarget, 'income');
+    assert.equal(parsed[0].targetJarNumber, undefined);
     assert.equal(parsed[1].impactTarget, 'jar');
+    assert.equal(parsed[1].targetJarNumber, undefined);
+    assert.equal(parsed[2].impactTarget, 'jar');
+    assert.equal(parsed[2].targetJarNumber, 4);
 
     const freshA = createFreshMonthData(DEFAULT_CATEGORIES);
     const legacyLocal = {
@@ -759,13 +808,25 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
     };
     assert.equal(areMonthDataEqual(sanitizedRemote, changedTarget), false);
 
-    // d. firestore.rules valida impactTarget en extraIncomes y App actualiza income automáticamente
+    const jarNumberFour = {
+      ...freshA,
+      extraIncomes: [{ id: 'ei_1', date: '2026-10-05', description: '', amount: 3000, category: 'extra_interest', impactTarget: 'jar' as const, targetJarNumber: 4 }],
+    };
+    const jarNumberFive = {
+      ...freshA,
+      extraIncomes: [{ id: 'ei_1', date: '2026-10-05', description: '', amount: 3000, category: 'extra_interest', impactTarget: 'jar' as const, targetJarNumber: 5 }],
+    };
+    assert.equal(areMonthDataEqual(jarNumberFour, jarNumberFive), false);
+
+    // f. firestore.rules valida impactTarget y targetJarNumber en extraIncomes, y App usa computeTotalMonthlyIncome
     const rulesContent = fs.readFileSync(path.resolve('firestore.rules'), 'utf8');
     assert.ok(rulesContent.includes('isValidExtraIncomeItem'));
     assert.ok(rulesContent.includes("'impactTarget'"));
+    assert.ok(rulesContent.includes("'targetJarNumber'"));
 
     const appContent = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
     assert.ok(appContent.includes("impactTarget === 'income'"));
+    assert.ok(appContent.includes('computeTotalMonthlyIncome('));
   });
 
   test('10. Ingreso Neto Mensual es de sólo lectura en MetricCards y se carga únicamente desde Ingresos', () => {
@@ -873,7 +934,8 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
     assert.ok(onboardingSrc.includes('Gastos Fijos y Obligaciones'));
     assert.ok(onboardingSrc.includes('Gastos Diarios y Variables'));
     assert.ok(onboardingSrc.includes('Impacta en'));
-    assert.ok(onboardingSrc.includes('Ingreso Mensual'));
+    assert.ok(onboardingSrc.includes('Todos los frascos'));
+    assert.ok(onboardingSrc.includes('Un frasco en particular'));
     assert.ok(onboardingSrc.includes('Sueldo'));
 
     for (const lang of ['es', 'en', 'ca', 'pt', 'fr', 'it', 'de']) {

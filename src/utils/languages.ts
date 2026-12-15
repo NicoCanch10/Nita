@@ -13,6 +13,7 @@ import {
   FR_TRANSLATIONS,
   IT_TRANSLATIONS,
   DE_TRANSLATIONS,
+  normalizeLanguageCode,
 } from './translations';
 
 export interface ExpenseValidationMessages {
@@ -73,7 +74,8 @@ export function formatDateByLanguage(dateString: string, language: string = 'es'
       it: 'it-IT',
       de: 'de-DE',
     };
-    const locale = localeMap[language] || 'es-ES';
+    const normalized = normalizeLanguageCode(language);
+    const locale = localeMap[normalized] || 'es-ES';
     return date.toLocaleDateString(locale, {
       day: 'numeric',
       month: 'short',
@@ -88,10 +90,11 @@ export function formatNumericDateByLanguage(dateString: string, language: string
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString.trim());
   if (!match) return dateString;
   const [, year, month, day] = match;
-  if (language === 'en') {
+  const normalized = normalizeLanguageCode(language);
+  if (normalized === 'en') {
     return `${month}/${day}/${year}`;
   }
-  if (language === 'de') {
+  if (normalized === 'de') {
     return `${day}.${month}.${year}`;
   }
   return `${day}/${month}/${year}`;

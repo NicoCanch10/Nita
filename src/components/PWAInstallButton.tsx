@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { Download, Smartphone, Monitor, X, Share2, Sparkles } from 'lucide-react';
+import { normalizeLanguageCode } from '../utils/languages';
 
 interface PWAInstallButtonProps {
   language?: string;
@@ -206,7 +207,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ language = '
     return null;
   }
 
-  const txt = PWA_TEXTS[language] || PWA_TEXTS.es;
+  const normalizedLanguage = normalizeLanguageCode(language);
+  const txt = PWA_TEXTS[normalizedLanguage] || PWA_TEXTS.es;
 
   return (
     <>

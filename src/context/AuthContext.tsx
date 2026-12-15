@@ -586,6 +586,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const authEventSeqRef = useRef(0);
   const lastTokenRefreshCheckRef = useRef(0);
+  const lastDegradedRecoverableRef = useRef(false);
+  const verifyInFlightRef = useRef<Promise<boolean> | null>(null);
+  const recoveryAttemptRef = useRef(0);
 
   const clearActiveSessionState = useCallback(async (errorMessage?: string) => {
     clearSyncSessionValidationState();
@@ -614,66 +617,91 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const verifySessionStatus = useCallback(async (): Promise<boolean> => {
-    const fbUser = auth.currentUser;
-    if (!fbUser) {
+    if (verifyInFlightRef.current) {
+      return verifyInFlightRef.current;
+    }
+
+    const runVerification = (async (): Promise<boolean> => {
+      const fbUser = auth.currentUser;
+      if (!fbUser) {
+        lastDegradedRecoverableRef.current = false;
+        clearSyncSessionValidationState();
+        setIsFirebaseAuthActive(false);
+        if (authChoiceRef.current !== 'offline') {
+          await clearActiveSessionState();
+        }
+        return false;
+      }
+
+      const onlineNow = typeof navigator !== 'undefined' ? navigator.onLine : true;
+      if (onlineNow) {
+        lastTokenRefreshCheckRef.current = Date.now();
+      }
+
+      const activeLang = loadSelectedLanguage(
+        authChoiceRef.current === 'offline' ? undefined : fbUser.uid,
+        authChoiceRef.current === 'offline'
+      );
+      const evaluation = await evaluateAuthUserSession(fbUser, onlineNow, getActiveSession(), activeLang);
+
+      if (evaluation.shouldClearSession) {
+        lastDegradedRecoverableRef.current = false;
+        await clearActiveSessionState(evaluation.errorMessage);
+        return false;
+      }
+
+      if (evaluation.status === 'valid_online' && evaluation.userData) {
+        lastDegradedRecoverableRef.current = false;
+        recoveryAttemptRef.current = 0;
+        if (evaluation.shouldPersistMetadata) {
+          saveActiveSession(evaluation.userData);
+        }
+        const activeOnline = auth.currentUser?.uid === fbUser.uid;
+        setSyncSessionValidationState(fbUser.uid, activeOnline);
+        authChoiceRef.current = evaluation.choice;
+        setAuthChoice(evaluation.choice);
+        setCachedUser(evaluation.userData);
+        setIsGuestMode(false);
+        setIsFirebaseAuthActive(activeOnline);
+        setUser(synthesizeUser(evaluation.userData, !activeOnline));
+        setAuthError(null);
+        return activeOnline;
+      }
+
       clearSyncSessionValidationState();
-      setIsFirebaseAuthActive(false);
-      if (authChoiceRef.current !== 'offline') {
-        await clearActiveSessionState();
+      if (evaluation.errorMessage) {
+        setAuthError(evaluation.errorMessage);
       }
-      return false;
-    }
 
-    const onlineNow = typeof navigator !== 'undefined' ? navigator.onLine : true;
-    if (onlineNow) {
-      lastTokenRefreshCheckRef.current = Date.now();
-    }
-
-    const activeLang = loadSelectedLanguage(
-      authChoiceRef.current === 'offline' ? undefined : fbUser.uid,
-      authChoiceRef.current === 'offline'
-    );
-    const evaluation = await evaluateAuthUserSession(fbUser, onlineNow, getActiveSession(), activeLang);
-
-    if (evaluation.shouldClearSession) {
-      await clearActiveSessionState(evaluation.errorMessage);
-      return false;
-    }
-
-    if (evaluation.status === 'valid_online' && evaluation.userData) {
-      if (evaluation.shouldPersistMetadata) {
-        saveActiveSession(evaluation.userData);
+      if (evaluation.status === 'degraded_offline' && evaluation.userData) {
+        lastDegradedRecoverableRef.current =
+          evaluation.category === 'network_error' ||
+          evaluation.category === 'unexpected_auth_error' ||
+          evaluation.category === 'missing_cached_credentials';
+        authChoiceRef.current = evaluation.choice;
+        setAuthChoice(evaluation.choice);
+        setCachedUser(evaluation.userData);
+        setIsGuestMode(false);
+        setIsFirebaseAuthActive(false);
+        setUser(synthesizeUser(evaluation.userData, true));
+        return false;
       }
-      const activeOnline = auth.currentUser?.uid === fbUser.uid;
-      setSyncSessionValidationState(fbUser.uid, activeOnline);
-      authChoiceRef.current = evaluation.choice;
-      setAuthChoice(evaluation.choice);
-      setCachedUser(evaluation.userData);
-      setIsGuestMode(false);
-      setIsFirebaseAuthActive(activeOnline);
-      setUser(synthesizeUser(evaluation.userData, !activeOnline));
-      return activeOnline;
-    }
 
-    clearSyncSessionValidationState();
-    if (evaluation.errorMessage) {
-      setAuthError(evaluation.errorMessage);
-    }
-
-    if (evaluation.status === 'degraded_offline' && evaluation.userData) {
-      authChoiceRef.current = evaluation.choice;
-      setAuthChoice(evaluation.choice);
-      setCachedUser(evaluation.userData);
-      setIsGuestMode(false);
+      lastDegradedRecoverableRef.current = false;
+      // Sesión no recuperable sin revocación confirmada: desactivar sincronización sin borrar metadatos ajenos.
       setIsFirebaseAuthActive(false);
-      setUser(synthesizeUser(evaluation.userData, true));
+      setUser(null);
       return false;
-    }
+    })();
 
-    // Sesión no recuperable sin revocación confirmada: desactivar sincronización sin borrar metadatos ajenos.
-    setIsFirebaseAuthActive(false);
-    setUser(null);
-    return false;
+    verifyInFlightRef.current = runVerification;
+    try {
+      return await runVerification;
+    } finally {
+      if (verifyInFlightRef.current === runVerification) {
+        verifyInFlightRef.current = null;
+      }
+    }
   }, [clearActiveSessionState]);
 
   // Monitor network connection online / offline status & validate persisted session on reconnect
@@ -681,6 +709,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const handleOnline = () => {
       setIsOnline(true);
       isOnlineRef.current = true;
+      recoveryAttemptRef.current = 0;
       if (authChoiceRef.current === 'offline') {
         setIsFirebaseAuthActive(false);
         return;
@@ -702,10 +731,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     };
 
-    const handleVisibility = () => {
-      const cooldownMs = isFirebaseAuthActiveRef.current ? 15000 : 2000;
+    const handleVisibilityOrFocus = () => {
+      const cooldownMs = isFirebaseAuthActiveRef.current ? 15000 : 1500;
       if (
-        document.visibilityState === 'visible' &&
+        (typeof document === 'undefined' || document.visibilityState === 'visible') &&
         (typeof navigator === 'undefined' || navigator.onLine) &&
         auth.currentUser &&
         Date.now() - lastTokenRefreshCheckRef.current > cooldownMs
@@ -716,14 +745,46 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
-    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
-      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
   }, [verifySessionStatus]);
+
+  // Automatic bounded recovery when online after transient mobile wake-up / token-refresh network errors
+  useEffect(() => {
+    if (!user || !isOnline || isFirebaseAuthActive || isGuestMode || authChoice === 'offline') {
+      if (isFirebaseAuthActive) {
+        recoveryAttemptRef.current = 0;
+        lastDegradedRecoverableRef.current = false;
+      }
+      return;
+    }
+
+    if (!lastDegradedRecoverableRef.current || !auth.currentUser || auth.currentUser.uid !== user.uid) {
+      return;
+    }
+
+    let cancelled = false;
+    const scheduleDelays = [3000, 8000, 15000, 30000];
+    const delay = scheduleDelays[Math.min(recoveryAttemptRef.current, scheduleDelays.length - 1)];
+    const timer = setTimeout(() => {
+      if (cancelled || !isOnlineRef.current || isFirebaseAuthActiveRef.current) return;
+      if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
+      recoveryAttemptRef.current += 1;
+      void verifySessionStatus();
+    }, delay);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [user?.uid, isOnline, isFirebaseAuthActive, isGuestMode, authChoice, verifySessionStatus]);
 
   // Single Source of Truth: Firebase Auth onAuthStateChanged handles BOTH Google and `nita_password` Custom Token sessions
   useEffect(() => {
@@ -798,6 +859,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!isMounted || seq !== authEventSeqRef.current) return;
 
       if (evaluation.shouldClearSession) {
+        lastDegradedRecoverableRef.current = false;
         await clearActiveSessionState(evaluation.errorMessage);
         if (isMounted && seq === authEventSeqRef.current) {
           setLoading(false);
@@ -806,6 +868,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (evaluation.status === 'valid_online' && evaluation.userData) {
+        lastDegradedRecoverableRef.current = false;
+        recoveryAttemptRef.current = 0;
         if (evaluation.shouldPersistMetadata) {
           saveActiveSession(evaluation.userData);
         }
@@ -837,6 +901,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (evaluation.status === 'degraded_offline' && evaluation.userData) {
+        lastDegradedRecoverableRef.current =
+          evaluation.category === 'network_error' ||
+          evaluation.category === 'unexpected_auth_error' ||
+          evaluation.category === 'missing_cached_credentials';
         // Sesión degradada offline o tras error transitorio online: mantener metadatos locales, NO habilitar Firestore.
         authChoiceRef.current = evaluation.choice;
         setAuthChoice(evaluation.choice);
@@ -847,6 +915,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setLoading(false);
         return;
       }
+
+      lastDegradedRecoverableRef.current = false;
 
       // Sin token cacheado ni sesión persistida coincidente: no inventar autenticación ni cerrar metadatos de otro usuario.
       setIsGuestMode(false);

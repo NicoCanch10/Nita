@@ -58,6 +58,7 @@ export interface ExtraIncome {
   amount: number;
   category: ExpenseCategory;
   impactTarget?: ExtraIncomeImpactTarget;
+  targetJarNumber?: number; // 1..5 when targeting a specific jar
 }
 
 export type ExpenseCategory = string;

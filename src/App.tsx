@@ -20,6 +20,7 @@ import {
   getDaysInMonth, 
   calculateMonthDistribution, 
   calculateFiveJars, 
+  computeTotalMonthlyIncome,
   recalculateMonthFixedExpensesWithJarProtection,
   recalculateMonthIncomeChangeWithJarProtection,
   hasOverbudgetJarAdjustments,
@@ -49,7 +50,6 @@ import {
   generateOpId,
   hasPendingSync,
   getPendingSyncQueue,
-  mergeMonthData,
   buildCopiedMonthFromPrevious,
   buildResetMonthData,
   recoverLocalDataSources,
@@ -82,7 +82,6 @@ import { auth } from './lib/firebase';
 import {
   LocalPersistenceController,
   confirmServerInitialSyncPersistence,
-  mergeAndPersistManualSync,
   applyPostInitMonthsPersistence,
   applyRemoteGlobalCategoriesPersistence,
   shouldWaitForInitialOnlineSync,
@@ -106,6 +105,8 @@ import {
   savePendingConflicts,
   clearPendingConflict,
   processRemoteMonthsSnapshot,
+  mergeQueuedMonthWithRemote,
+  reconcileManualSyncMonths,
   areMonthDataEqual,
   MonthConflictInfo
 } from './services/budgetSyncService';
@@ -146,6 +147,7 @@ function MainApp() {
   const deletedExpenseIdsRef = useRef<Map<string, number>>(new Map());
   const deletedExtraIncomeIdsRef = useRef<Map<string, number>>(new Map());
   const modifiedFixedIdsRef = useRef<Map<string, number>>(new Map());
+  const dirtyFinancialMonthKeysRef = useRef<Set<string>>(new Set());
   const unresolvedConflictsRef = useRef<Record<string, MonthConflictInfo>>({});
   const [activeConflicts, setActiveConflicts] = useState<Record<string, MonthConflictInfo>>(() => {
     return user ? getPendingConflicts(user.uid) : {};
@@ -155,6 +157,7 @@ function MainApp() {
   const [conflictResolveError, setConflictResolveError] = useState<string | null>(null);
 
   useEffect(() => {
+    dirtyFinancialMonthKeysRef.current.clear();
     const loaded = user ? getPendingConflicts(user.uid) : {};
     unresolvedConflictsRef.current = loaded;
     setActiveConflicts(loaded);
@@ -198,7 +201,7 @@ function MainApp() {
 
   // Check if app just updated automatically
   useEffect(() => {
-    if (sessionStorage.getItem('nita_updated_notice')) {
+    if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('nita_updated_notice')) {
       sessionStorage.removeItem('nita_updated_notice');
       setShowUpdateNotice(true);
       const timer = setTimeout(() => setShowUpdateNotice(false), 6000);
@@ -214,7 +217,7 @@ function MainApp() {
 
   // Check first entrance for onboarding: do not mark as seen until user clicks X or completes it
   useEffect(() => {
-    const seen = localStorage.getItem(onboardingStorageKey);
+    const seen = typeof localStorage !== 'undefined' ? localStorage.getItem(onboardingStorageKey) : null;
     if (!seen) {
       setIsOnboardingOpen(true);
     } else {
@@ -223,7 +226,9 @@ function MainApp() {
   }, [onboardingStorageKey]);
 
   const handleCloseOnboarding = () => {
-    localStorage.setItem(onboardingStorageKey, 'true');
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(onboardingStorageKey, 'true');
+    }
     setIsOnboardingOpen(false);
   };
 
@@ -588,6 +593,7 @@ function MainApp() {
 
     let isMounted = true;
     let isServerConfirmedInitDone = false;
+    let initialFallbackTimer: ReturnType<typeof setTimeout> | null = null;
     let bufferedGlobalCategories: CategoryInfo[] | null = null;
     let bufferedExtraIncomeCategories: CategoryInfo[] | null = null;
     setIsCloudSyncReady(false);
@@ -641,6 +647,190 @@ function MainApp() {
       }
     };
 
+    const applyAuthoritativeInitialMonths = (remoteMonths: Record<string, MonthData>) => {
+      if (!isMounted || isServerConfirmedInitDone) return;
+      if (initialFallbackTimer) {
+        clearTimeout(initialFallbackTimer);
+        initialFallbackTimer = null;
+      }
+
+      const pendingItems = getPendingSyncQueue(user.uid);
+      const pendingMonthMap = new Map<string, MonthData>();
+      for (const item of pendingItems) {
+        if (item.type === 'month' && item.monthKey && item.data) {
+          pendingMonthMap.set(item.monthKey, item.data);
+        }
+      }
+      const pendingMonthKeys = new Set(pendingMonthMap.keys());
+
+      // 1. Base autoritativa: datos confirmados existentes en Firestore
+      const finalMonths: Record<string, MonthData> = { ...remoteMonths };
+      const nextConflicts: Record<string, MonthConflictInfo> = { ...unresolvedConflictsRef.current };
+
+      // 1b. Proteger meses que ya tienen conflictos sin resolver
+      for (const [cKey, conflict] of Object.entries(nextConflicts)) {
+        if (conflict && hasRealUserContent(conflict.local)) {
+          finalMonths[cKey] = latestMonthsDataRef.current[cKey] || conflict.local;
+          if (remoteMonths[cKey] && conflict.remote !== remoteMonths[cKey]) {
+            nextConflicts[cKey] = {
+              ...conflict,
+              remote: remoteMonths[cKey],
+            };
+          }
+        }
+      }
+
+      // 2. Meses locales con operaciones pendientes (fusionando con cambios remotos por ID y tombstones)
+      // 3. Meses locales que realmente no existen en Firestore y deben sincronizarse
+      const dirtyKeys = dirtyFinancialMonthKeysRef.current;
+      const recoveredLocal = recoverLocalDataSources(user.uid);
+      const newlyDiscoveredToEnqueue: Array<{ key: string; y: number; m: number; data: MonthData }> = [];
+
+      for (const [mKey, rData] of Object.entries(recoveredLocal)) {
+        if (!rData) continue;
+        if (pendingMonthKeys.has(mKey)) {
+          const localCandidate =
+            dirtyKeys.has(mKey) && latestMonthsDataRef.current[mKey]
+              ? latestMonthsDataRef.current[mKey]
+              : pendingMonthMap.get(mKey) || rData;
+          const remoteMonth = remoteMonths[mKey];
+          if (remoteMonth) {
+            const merged = mergeQueuedMonthWithRemote({
+              monthKey: mKey,
+              localData: localCandidate,
+              remoteData: remoteMonth,
+              pendingExpenseIds: pendingExpenseIdsRef.current,
+              pendingFixedIds: pendingFixedIdsRef.current,
+              pendingExtraIncomeIds: pendingExtraIncomeIdsRef.current,
+              deletedExpenseIds: deletedExpenseIdsRef.current,
+              deletedFixedIds: deletedFixedIdsRef.current,
+              deletedExtraIncomeIds: deletedExtraIncomeIdsRef.current,
+              modifiedFixedIds: modifiedFixedIdsRef.current,
+              isMonthInQueue: true,
+            });
+            finalMonths[mKey] = merged;
+            if (!areMonthDataEqual(merged, remoteMonth)) {
+              const parsed = parseMonthKeyParts(mKey);
+              const y = parsed ? parsed.year : yearRef.current;
+              const m = parsed ? parsed.month : monthRef.current;
+              enqueuePendingMonth(user.uid, mKey, y, m, merged, generateOpId());
+            } else {
+              removePendingSyncItemUnconditionally(`${user.uid}_month_${mKey}`);
+            }
+          } else {
+            finalMonths[mKey] = localCandidate;
+          }
+        } else if (!finalMonths[mKey] && hasRealUserContent(rData)) {
+          // Mes local que realmente NO existe en Firestore: debe sincronizarse
+          finalMonths[mKey] = rData;
+          const [yStr, moStr] = mKey.split('-');
+          const parsedY = parseInt(yStr, 10);
+          const parsedM = parseInt(moStr, 10) - 1;
+          const y = !isNaN(parsedY) ? parsedY : new Date().getFullYear();
+          const m = !isNaN(parsedM) ? parsedM : new Date().getMonth();
+          newlyDiscoveredToEnqueue.push({ key: mKey, y, m, data: rData });
+        }
+      }
+
+      // Proteger modificaciones financieras reales realizadas offline en esta sesión si no figuraban en cola
+      if (dirtyKeys.size > 0) {
+        for (const mKey of dirtyKeys) {
+          const localMonth = latestMonthsDataRef.current[mKey];
+          if (!localMonth || pendingMonthKeys.has(mKey) || nextConflicts[mKey]) continue;
+          const remoteMonth = remoteMonths[mKey];
+          if (!remoteMonth) {
+            if (hasRealUserContent(localMonth)) {
+              finalMonths[mKey] = localMonth;
+              const parsed = parseMonthKeyParts(mKey);
+              const y = parsed ? parsed.year : yearRef.current;
+              const m = parsed ? parsed.month : monthRef.current;
+              if (!newlyDiscoveredToEnqueue.some(i => i.key === mKey)) {
+                newlyDiscoveredToEnqueue.push({ key: mKey, y, m, data: localMonth });
+              }
+            }
+          } else if (hasRealUserContent(localMonth) && !areMonthDataEqual(localMonth, remoteMonth)) {
+            const preservedLocal =
+              remoteMonth.createdAt && !localMonth.createdAt
+                ? { ...localMonth, createdAt: remoteMonth.createdAt }
+                : localMonth;
+            nextConflicts[mKey] = {
+              local: preservedLocal,
+              remote: remoteMonth,
+              reason: 'orphan_local_divergence',
+              detectedAt: new Date().toISOString(),
+            };
+            finalMonths[mKey] = preservedLocal;
+          }
+        }
+      }
+
+      // Incorporar a la cola de sincronización las subidas iniciales de meses locales que no existían
+      for (const item of newlyDiscoveredToEnqueue) {
+        enqueuePendingMonth(user.uid, item.key, item.y, item.m, item.data, generateOpId());
+      }
+
+      const initialSnapshot: BudgetState = {
+        month: monthRef.current,
+        year: yearRef.current,
+        currency: currencyRef.current,
+        monthsData: finalMonths,
+      };
+
+      const initPersistRes = confirmServerInitialSyncPersistence({
+        controller: persistenceControllerRef.current,
+        snapshot: initialSnapshot,
+        userId: user.uid,
+        conflicts: nextConflicts,
+        storageVerifier: verifyStorageExists,
+        saveBudgetFn: saveBudgetState,
+        saveConflictsFn: savePendingConflicts,
+      });
+
+      if (!initPersistRes.ok) {
+        setSyncStatus('error');
+        return;
+      }
+
+      // Persistencia local y conflictos confirmados: actualizar estado de React
+      dirtyFinancialMonthKeysRef.current.clear();
+      isServerConfirmedInitDone = true;
+      isRemoteSyncRef.current = true;
+      unresolvedConflictsRef.current = nextConflicts;
+      setActiveConflicts(nextConflicts);
+      setMonthsData(finalMonths);
+      latestMonthsDataRef.current = finalMonths;
+      setIsCloudSyncReady(true);
+      isCloudSyncReadyRef.current = true;
+
+      if (bufferedGlobalCategories !== null) {
+        const buffered = bufferedGlobalCategories;
+        bufferedGlobalCategories = null;
+        applyIncomingGlobalCategories(buffered);
+      }
+      if (bufferedExtraIncomeCategories !== null) {
+        const bufferedExtra = bufferedExtraIncomeCategories;
+        bufferedExtraIncomeCategories = null;
+        applyIncomingExtraIncomeCategories(bufferedExtra);
+      }
+
+      // Procesar cola pendiente si hubiese (incluyendo las subidas encoladas)
+      const queue = getPendingSyncQueue(user.uid);
+      if (queue.length > 0) {
+        setSyncStatus('syncing');
+        processPendingSyncQueue(user.uid).then(() => {
+          if (!isMounted) return;
+          const canSync = canDeclareSyncedHelperRef.current();
+          setSyncStatus(canSync ? 'synced' : 'error');
+        }).catch(() => {
+          if (!isMounted) return;
+          setSyncStatus('error');
+        });
+      } else {
+        const canSync = canDeclareSyncedHelperRef.current();
+        setSyncStatus(canSync ? 'synced' : 'error');
+      }
+    };
+
     // 1. Suscripción en tiempo real a la colección completa /users/{userId}/months
     const unsubMonths = subscribeToUserMonths(
       user.uid,
@@ -657,168 +847,12 @@ function MainApp() {
             setSyncStatus('syncing');
             return;
           }
-        } else if (hasPendingWrites) {
-          // Si este dispositivo originó la escritura local en vuelo, esperar confirmación del servidor
-          return;
-        }
-
-        // Primera confirmación autoritativa del servidor (fromCache === false && hasPendingWrites === false)
-        if (!isServerConfirmedInitDone) {
-          const pendingItems = getPendingSyncQueue(user.uid);
-          const pendingMonthMap = new Map<string, MonthData>();
-          for (const item of pendingItems) {
-            if (item.type === 'month' && item.monthKey && item.data) {
-              pendingMonthMap.set(item.monthKey, item.data);
-            }
-          }
-          const pendingMonthKeys = new Set(pendingMonthMap.keys());
-
-          // 1. Base autoritativa: datos confirmados existentes en Firestore
-          const finalMonths: Record<string, MonthData> = { ...remoteMonths };
-          const nextConflicts: Record<string, MonthConflictInfo> = { ...unresolvedConflictsRef.current };
-
-          // 1b. Proteger meses que ya tienen conflictos sin resolver
-          for (const [cKey, conflict] of Object.entries(nextConflicts)) {
-            if (conflict && hasRealUserContent(conflict.local)) {
-              finalMonths[cKey] = latestMonthsDataRef.current[cKey] || conflict.local;
-              if (remoteMonths[cKey] && conflict.remote !== remoteMonths[cKey]) {
-                nextConflicts[cKey] = {
-                  ...conflict,
-                  remote: remoteMonths[cKey],
-                };
-              }
-            }
-          }
-
-          // 2. Meses locales con operaciones pendientes
-          // 3. Meses locales que realmente no existen en Firestore y deben sincronizarse
-          const hasInSessionLocalMutations = persistenceControllerRef.current.getMutationVersion() > 1;
-          const recoveredLocal = recoverLocalDataSources(user.uid);
-          const newlyDiscoveredToEnqueue: Array<{ key: string; y: number; m: number; data: MonthData }> = [];
-
-          for (const [mKey, rData] of Object.entries(recoveredLocal)) {
-            if (!rData) continue;
-            if (pendingMonthKeys.has(mKey)) {
-              // Mes local con operaciones pendientes: preservar cambios locales en vuelo y createdAt remoto si existe
-              const localCandidate =
-                hasInSessionLocalMutations && latestMonthsDataRef.current[mKey]
-                  ? latestMonthsDataRef.current[mKey]
-                  : pendingMonthMap.get(mKey) || rData;
-              const remoteCreatedAt = remoteMonths[mKey]?.createdAt;
-              finalMonths[mKey] =
-                remoteCreatedAt && !localCandidate.createdAt
-                  ? { ...localCandidate, createdAt: remoteCreatedAt }
-                  : localCandidate;
-            } else if (!finalMonths[mKey] && hasRealUserContent(rData)) {
-              // Mes local que realmente NO existe en Firestore: debe sincronizarse
-              finalMonths[mKey] = rData;
-              const [yStr, moStr] = mKey.split('-');
-              const parsedY = parseInt(yStr, 10);
-              const parsedM = parseInt(moStr, 10) - 1;
-              const y = !isNaN(parsedY) ? parsedY : new Date().getFullYear();
-              const m = !isNaN(parsedM) ? parsedM : new Date().getMonth();
-              newlyDiscoveredToEnqueue.push({ key: mKey, y, m, data: rData });
-            }
-          }
-
-          // Proteger modificaciones locales realizadas offline en esta sesión si no figuraban en cola
-          if (hasInSessionLocalMutations) {
-            for (const [mKey, localMonth] of Object.entries(latestMonthsDataRef.current)) {
-              if (!localMonth || pendingMonthKeys.has(mKey) || nextConflicts[mKey]) continue;
-              const remoteMonth = remoteMonths[mKey];
-              if (!remoteMonth) {
-                if (hasRealUserContent(localMonth)) {
-                  finalMonths[mKey] = localMonth;
-                  const [yStr, moStr] = mKey.split('-');
-                  const parsedY = parseInt(yStr, 10);
-                  const parsedM = parseInt(moStr, 10) - 1;
-                  const y = !isNaN(parsedY) ? parsedY : yearRef.current;
-                  const m = !isNaN(parsedM) ? parsedM : monthRef.current;
-                  if (!newlyDiscoveredToEnqueue.some(i => i.key === mKey)) {
-                    newlyDiscoveredToEnqueue.push({ key: mKey, y, m, data: localMonth });
-                  }
-                }
-              } else if (hasRealUserContent(localMonth) && !areMonthDataEqual(localMonth, remoteMonth)) {
-                const preservedLocal =
-                  remoteMonth.createdAt && !localMonth.createdAt
-                    ? { ...localMonth, createdAt: remoteMonth.createdAt }
-                    : localMonth;
-                nextConflicts[mKey] = {
-                  local: preservedLocal,
-                  remote: remoteMonth,
-                  reason: 'orphan_local_divergence',
-                  detectedAt: new Date().toISOString(),
-                };
-                finalMonths[mKey] = preservedLocal;
-              }
-            }
-          }
-
-          // Incorporar a la cola de sincronización las subidas iniciales de meses locales que no existían
-          for (const item of newlyDiscoveredToEnqueue) {
-            enqueuePendingMonth(user.uid, item.key, item.y, item.m, item.data, generateOpId());
-          }
-
-          const initialSnapshot: BudgetState = {
-            month: monthRef.current,
-            year: yearRef.current,
-            currency: currencyRef.current,
-            monthsData: finalMonths,
-          };
-
-          const initPersistRes = confirmServerInitialSyncPersistence({
-            controller: persistenceControllerRef.current,
-            snapshot: initialSnapshot,
-            userId: user.uid,
-            conflicts: nextConflicts,
-            storageVerifier: verifyStorageExists,
-            saveBudgetFn: saveBudgetState,
-            saveConflictsFn: savePendingConflicts,
-          });
-
-          if (!initPersistRes.ok) {
-            setSyncStatus('error');
+          applyAuthoritativeInitialMonths(remoteMonths);
+        } else {
+          if (hasPendingWrites) {
+            // Si este dispositivo originó la escritura local en vuelo, esperar confirmación del servidor
             return;
           }
-
-          // Persistencia local y conflictos confirmados: actualizar estado de React
-          isServerConfirmedInitDone = true;
-          isRemoteSyncRef.current = true;
-          unresolvedConflictsRef.current = nextConflicts;
-          setActiveConflicts(nextConflicts);
-          setMonthsData(finalMonths);
-          latestMonthsDataRef.current = finalMonths;
-          setIsCloudSyncReady(true);
-          isCloudSyncReadyRef.current = true;
-
-          if (bufferedGlobalCategories !== null) {
-            const buffered = bufferedGlobalCategories;
-            bufferedGlobalCategories = null;
-            applyIncomingGlobalCategories(buffered);
-          }
-          if (bufferedExtraIncomeCategories !== null) {
-            const bufferedExtra = bufferedExtraIncomeCategories;
-            bufferedExtraIncomeCategories = null;
-            applyIncomingExtraIncomeCategories(bufferedExtra);
-          }
-
-          // Procesar cola pendiente si hubiese (incluyendo las subidas encoladas)
-          const queue = getPendingSyncQueue(user.uid);
-          if (queue.length > 0) {
-            setSyncStatus('syncing');
-            processPendingSyncQueue(user.uid).then(() => {
-              if (!isMounted) return;
-              const canSync = canDeclareSyncedHelperRef.current();
-              setSyncStatus(canSync ? 'synced' : 'error');
-            }).catch(() => {
-              if (!isMounted) return;
-              setSyncStatus('error');
-            });
-          } else {
-            const canSync = canDeclareSyncedHelperRef.current();
-            setSyncStatus(canSync ? 'synced' : 'error');
-          }
-        } else {
           // Actualizaciones en tiempo real posteriores confirmadas por el servidor
           const currentMonths = latestMonthsDataRef.current;
           // Se pasan los conflictos reales de unresolvedConflictsRef.current, NO {}
@@ -867,6 +901,10 @@ function MainApp() {
       (error) => {
         if (!isMounted) return;
         console.error('[Firestore Error en suscripción de meses]:', error);
+        if (initialFallbackTimer) {
+          clearTimeout(initialFallbackTimer);
+          initialFallbackTimer = null;
+        }
         setIsCloudSyncReady(false);
         isCloudSyncReadyRef.current = false;
         setSyncStatus('error');
@@ -876,6 +914,27 @@ function MainApp() {
         }
       }
     );
+
+    // Respaldo de inicialización: si onSnapshot queda demorado en fromCache/hasPendingWrites,
+    // consultar directamente al servidor después de 6s para evitar bloqueo indefinido.
+    initialFallbackTimer = setTimeout(() => {
+      initialFallbackTimer = null;
+      if (!isMounted || isServerConfirmedInitDone) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setSyncStatus('offline');
+        return;
+      }
+      fetchMonthsFromFirestore(user.uid)
+        .then((remoteMonths) => {
+          if (!isMounted || isServerConfirmedInitDone) return;
+          applyAuthoritativeInitialMonths(remoteMonths);
+        })
+        .catch((err) => {
+          if (!isMounted || isServerConfirmedInitDone) return;
+          console.warn('[Sync] Error en respaldo inicial desde servidor:', err);
+          setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
+        });
+    }, 6000);
 
     // 2. Suscripción en tiempo real a /users/{userId}/categories/global (única ruta autoritativa de categorías)
     const unsubCategories = subscribeToGlobalCategories(
@@ -961,6 +1020,10 @@ function MainApp() {
     // Cancela y limpia todas las suscripciones de Firestore al desmontar para evitar fugas de memoria
     return () => {
       isMounted = false;
+      if (initialFallbackTimer) {
+        clearTimeout(initialFallbackTimer);
+        initialFallbackTimer = null;
+      }
       unsubMonths();
       unsubCategories();
       unsubExtraIncomeCategories();
@@ -974,12 +1037,19 @@ function MainApp() {
       if (
         document.visibilityState === 'visible' &&
         user &&
-        isFirebaseAuthActive &&
         isOnline &&
-        !isOfflineSession &&
+        !isGuestMode &&
         auth.currentUser?.uid === user.uid
       ) {
-        processPendingSyncQueue(user.uid).catch(() => {});
+        if (!isFirebaseAuthActive) {
+          if (hasPendingSync(user.uid)) {
+            void verifySessionStatus();
+          }
+          return;
+        }
+        if (!isOfflineSession) {
+          processPendingSyncQueue(user.uid).catch(() => {});
+        }
       }
     };
     window.addEventListener('visibilitychange', handleVisibilityOrFocus);
@@ -988,7 +1058,7 @@ function MainApp() {
       window.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.removeEventListener('focus', handleVisibilityOrFocus);
     };
-  }, [user?.uid, isFirebaseAuthActive, isOnline, isOfflineSession]);
+  }, [user?.uid, isFirebaseAuthActive, isOnline, isOfflineSession, isGuestMode, verifySessionStatus]);
 
   // Sincronizar estado local en memoria ante cambio de identidad (usuario autenticado o invitado)
   useEffect(() => {
@@ -1012,198 +1082,197 @@ function MainApp() {
     setActiveConflicts(storedConflicts);
   }, [user?.uid, isGuestMode]);
 
-  // Sincronización manual forzada e inmediata entre todos los dispositivos del usuario
+  // Sincronización manual forzada e inmediata entre todos los dispositivos del usuario (Pull First)
   const handleManualSync = useCallback(async () => {
-    if (!user || isOfflineSession || !isFirebaseAuthActive || auth.currentUser?.uid !== user.uid) return;
+    if (!user || isGuestMode) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setSyncStatus('offline');
       return;
+    }
+
+    let effectiveOfflineSession = isOfflineSession;
+    let sessionReady = !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid;
+    if (!sessionReady) {
+      if (auth.currentUser?.uid === user.uid) {
+        const verified = await verifySessionStatus();
+        sessionReady = verified;
+        if (verified) {
+          effectiveOfflineSession = false;
+        }
+      }
+      if (!sessionReady) {
+        setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'unauthenticated');
+        return;
+      }
     }
 
     setIsSyncingManual(true);
     setSyncStatus('syncing');
 
     try {
-      // 0. Recuperar fuentes locales y fusionar solo meses sin conflictos activos
-      const recovered = recoverLocalDataSources(user.uid);
-      const activeConflictMap = unresolvedConflictsRef.current;
-      const safeRecovered: Record<string, MonthData> = {};
-      for (const [mKey, mData] of Object.entries(recovered)) {
-        if (!activeConflictMap[mKey]) {
-          safeRecovered[mKey] = mData;
+      // 1. Descargar primero el estado autoritativo desde Google Firestore (evitando caché obsoleta)
+      const [remoteMonths, remoteCategories, remoteExtraCategories] = await Promise.all([
+        fetchMonthsFromFirestore(user.uid),
+        fetchGlobalCategoriesFromFirestore(user.uid),
+        fetchExtraIncomeCategoriesFromFirestore(user.uid),
+      ]);
+
+      // 2. Identificar operaciones locales pendientes en cola y cambios financieros de esta sesión
+      const pendingItems = getPendingSyncQueue(user.uid);
+      const queuedMonths: Record<string, MonthData> = {};
+      const pendingMonthKeys = new Set<string>();
+      for (const item of pendingItems) {
+        if (item.type === 'month' && item.monthKey && item.data) {
+          queuedMonths[item.monthKey] = item.data;
+          pendingMonthKeys.add(item.monthKey);
         }
       }
 
-      const mergeResult = mergeAndPersistManualSync({
+      const reconciled = reconcileManualSyncMonths({
+        remoteMonths,
+        localMonths: latestMonthsDataRef.current,
+        queuedMonths,
+        activeConflicts: unresolvedConflictsRef.current,
+        pendingMonthKeys,
+        dirtyMonthKeys: dirtyFinancialMonthKeysRef.current,
+        pendingExpenseIds: pendingExpenseIdsRef.current,
+        pendingFixedIds: pendingFixedIdsRef.current,
+        pendingExtraIncomeIds: pendingExtraIncomeIdsRef.current,
+        deletedExpenseIds: deletedExpenseIdsRef.current,
+        deletedFixedIds: deletedFixedIdsRef.current,
+        deletedExtraIncomeIds: deletedExtraIncomeIdsRef.current,
+        modifiedFixedIds: modifiedFixedIdsRef.current,
+      });
+
+      const postPullRes = applyPostInitMonthsPersistence<MonthConflictInfo>({
         controller: persistenceControllerRef.current,
         userId: user.uid,
-        currentKey,
-        currentMonths: latestMonthsDataRef.current,
-        recoveredMonths: safeRecovered,
+        updatedMonths: reconciled.mergedMonths,
+        updatedConflicts: reconciled.updatedConflicts,
         month: monthRef.current,
         year: yearRef.current,
         currency: currencyRef.current,
-        areEqualFn: areMonthDataEqual,
-        mergeFn: mergeMonthData,
-        hasContentFn: hasRealUserContent,
         saveBudgetFn: saveBudgetState,
-        enqueuePendingFn: enqueuePendingMonth,
-        generateOpIdFn: generateOpId,
+        saveConflictsFn: savePendingConflicts,
+        onConflictsPersisted: (persistedConflicts) => {
+          unresolvedConflictsRef.current = persistedConflicts;
+          setActiveConflicts(persistedConflicts);
+        },
       });
 
-      if (mergeResult.hasChanges && !mergeResult.localSaved) {
+      if (!postPullRes.conflictsSaved || !postPullRes.ok) {
         setSyncStatus('error');
         return;
       }
 
-      if (mergeResult.hasChanges && mergeResult.localSaved) {
-        latestMonthsDataRef.current = mergeResult.nextMonths;
-        setMonthsData(mergeResult.nextMonths);
-      }
+      isRemoteSyncRef.current = true;
+      latestMonthsDataRef.current = reconciled.mergedMonths;
+      setMonthsData(reconciled.mergedMonths);
 
-      const currentMonths = mergeResult.nextMonths;
-
-      // 1. Subir a Google Firestore todos los meses locales sin conflicto que contengan información o sean el mes activo
-      const uploadPromises: Promise<any>[] = [];
-      for (const [mKey, mData] of Object.entries(currentMonths)) {
-        if (!mData || unresolvedConflictsRef.current[mKey] || (!hasRealUserContent(mData) && mKey !== currentKey)) continue;
-        const [yStr, moStr] = mKey.split('-');
-        const parsedY = parseInt(yStr, 10);
-        const parsedM = parseInt(moStr, 10) - 1;
-        const y = !isNaN(parsedY) ? parsedY : yearRef.current;
-        const m = !isNaN(parsedM) ? parsedM : monthRef.current;
-        const enqueuedOpId = mergeResult.enqueuedOps[mKey];
-        uploadPromises.push(
-          saveMonthToFirestoreSerialized(user.uid, mKey, y, m, mData).then(() => {
-            if (enqueuedOpId) {
-              removePendingMonthFromQueue(user.uid, mKey, enqueuedOpId);
-            }
-          })
-        );
-      }
-      const results = await Promise.allSettled(uploadPromises);
-      const hasErrors = results.some(r => r.status === 'rejected');
-      if (hasErrors) {
-        console.warn(`[Sync] Advertencia: algunos meses no pudieron subirse inmediatamente`);
-      }
-
-      // 2. Verificar estado de categorías pendientes en cola (se procesan en el paso 3 sin pisar cambios remotos)
-      let catUploadError = false;
-
-      // 3. Procesar cola pendiente si hubiese quedado alguna operación rezagada
-      const queueRes = await processPendingSyncQueue(user.uid);
-
-      // 4. Descargar y reconciliar cambios remotos más recientes para meses no conflictivos y categorías globales
-      let remotePullFailed = false;
-      if (!hasErrors && !catUploadError && queueRes.remainingCount === 0) {
-        try {
-          const [remoteMonths, remoteCategories, remoteExtraCategories] = await Promise.all([
-            fetchMonthsFromFirestore(user.uid),
-            fetchGlobalCategoriesFromFirestore(user.uid),
-            fetchExtraIncomeCategoriesFromFirestore(user.uid),
-          ]);
-          if (Object.keys(remoteMonths).length > 0) {
-            const { updatedMonths, updatedConflicts } = processRemoteMonthsSnapshot(
-              remoteMonths,
-              latestMonthsDataRef.current,
-              unresolvedConflictsRef.current,
-              pendingExpenseIdsRef.current,
-              pendingFixedIdsRef.current,
-              deletedExpenseIdsRef.current,
-              deletedFixedIdsRef.current,
-              modifiedFixedIdsRef.current,
-              user.uid,
-              pendingExtraIncomeIdsRef.current,
-              deletedExtraIncomeIdsRef.current
-            );
-            const postInitRes = applyPostInitMonthsPersistence<MonthConflictInfo>({
-              controller: persistenceControllerRef.current,
-              userId: user.uid,
-              updatedMonths,
-              updatedConflicts,
-              month: monthRef.current,
-              year: yearRef.current,
-              currency: currencyRef.current,
-              saveBudgetFn: saveBudgetState,
-              saveConflictsFn: savePendingConflicts,
-              onConflictsPersisted: (persistedConflicts) => {
-                unresolvedConflictsRef.current = persistedConflicts;
-                setActiveConflicts(persistedConflicts);
-              },
-            });
-            if (!postInitRes.conflictsSaved || !postInitRes.ok) {
-              remotePullFailed = true;
-            } else {
-              isRemoteSyncRef.current = true;
-              latestMonthsDataRef.current = updatedMonths;
-              setMonthsData(updatedMonths);
-            }
-          }
-
-          if (!remotePullFailed) {
-            const currentGlobal = loadGlobalCategories(user.uid, isGuestMode);
-            if (remoteCategories !== null) {
-              if (!areCategoryListsEqual(remoteCategories, currentGlobal)) {
-                const catRes = applyRemoteGlobalCategoriesPersistence({
-                  controller: persistenceControllerRef.current,
-                  userId: user.uid,
-                  remoteCats: remoteCategories,
-                  currentMonths: latestMonthsDataRef.current,
-                  month: monthRef.current,
-                  year: yearRef.current,
-                  currency: currencyRef.current,
-                });
-                if (!catRes.ok) {
-                  remotePullFailed = true;
-                } else {
-                  isRemoteSyncRef.current = true;
-                  latestMonthsDataRef.current = catRes.nextMonths;
-                  setMonthsData(catRes.nextMonths);
-                }
-              }
-            } else if (currentGlobal && currentGlobal.length > 0) {
-              try {
-                await saveGlobalCategoriesToFirestore(user.uid, currentGlobal);
-              } catch (catErr) {
-                console.warn('[Sync] Advertencia al inicializar categorías remotas:', catErr);
-                enqueuePendingCategories(user.uid, currentGlobal);
-                catUploadError = true;
-              }
-            }
-          }
-
-          if (!remotePullFailed) {
-            const currentExtraLocal = loadExtraIncomeCategories(user.uid, isGuestMode);
-            if (remoteExtraCategories !== null) {
-              if (!areCategoryListsEqual(remoteExtraCategories, currentExtraLocal)) {
-                const written = saveExtraIncomeCategories(remoteExtraCategories, user.uid, false);
-                const verified = written && verifyExtraIncomeCategoriesPersisted(remoteExtraCategories, user.uid, false);
-                if (!verified) {
-                  persistenceControllerRef.current.setCategoryPersistenceFailure(true);
-                  remotePullFailed = true;
-                } else {
-                  persistenceControllerRef.current.setCategoryPersistenceFailure(false);
-                  extraIncomeCategoriesRef.current = remoteExtraCategories;
-                  setExtraIncomeCategories(remoteExtraCategories);
-                }
-              }
-            } else if (currentExtraLocal && currentExtraLocal.length > 0) {
-              try {
-                await saveExtraIncomeCategoriesToFirestore(user.uid, currentExtraLocal);
-              } catch (extraCatErr) {
-                console.warn('[Sync] Advertencia al inicializar categorías de ingresos extras remotas:', extraCatErr);
-                enqueuePendingExtraIncomeCategories(user.uid, currentExtraLocal);
-                catUploadError = true;
-              }
-            }
-          }
-        } catch (pullErr) {
-          console.warn('[Sync] Advertencia al descargar actualizaciones remotas:', pullErr);
-          remotePullFailed = true;
+      // 3. Re-encolar meses fusionados pendientes de subida y subir únicamente monthsToUpload
+      const uploadOps: Record<string, string> = {};
+      for (const [mKey, mergedMonth] of Object.entries(reconciled.monthsToUpload)) {
+        if (unresolvedConflictsRef.current[mKey]) continue;
+        const parsed = parseMonthKeyParts(mKey);
+        const y = parsed ? parsed.year : yearRef.current;
+        const m = parsed ? parsed.month : monthRef.current;
+        const opId = generateOpId();
+        const persistedOpId = enqueuePendingMonth(user.uid, mKey, y, m, mergedMonth, opId);
+        if (persistedOpId) {
+          uploadOps[mKey] = persistedOpId;
         }
       }
 
-      // 5. Determinar estado de sincronización y desbloquear isCloudSyncReady si todas las operaciones en la nube tuvieron éxito
+      const uploadPromises = Object.entries(reconciled.monthsToUpload)
+        .filter(([mKey]) => !unresolvedConflictsRef.current[mKey])
+        .map(([mKey, mData]) => {
+          const parsed = parseMonthKeyParts(mKey);
+          const y = parsed ? parsed.year : yearRef.current;
+          const m = parsed ? parsed.month : monthRef.current;
+          const opId = uploadOps[mKey];
+          return saveMonthToFirestoreSerialized(user.uid, mKey, y, m, mData).then(() => {
+            dirtyFinancialMonthKeysRef.current.delete(mKey);
+            if (opId) {
+              removePendingMonthFromQueue(user.uid, mKey, opId);
+            } else {
+              removePendingSyncItemUnconditionally(`${user.uid}_month_${mKey}`);
+            }
+          });
+        });
+
+      const results = await Promise.allSettled(uploadPromises);
+      const hasErrors = results.some(r => r.status === 'rejected');
+      if (hasErrors) {
+        console.warn('[Sync] Advertencia: algunos meses no pudieron subirse inmediatamente');
+      } else {
+        dirtyFinancialMonthKeysRef.current.clear();
+      }
+
+      // 4. Reconciliar categorías globales y de ingresos extras respetando operaciones pendientes en cola
+      let catUploadError = false;
+      let remotePullFailed = false;
+      const postUploadQueue = getPendingSyncQueue(user.uid);
+      const hasPendingGlobalCats = postUploadQueue.some(item => item.type === 'categories');
+      const hasPendingExtraCats = postUploadQueue.some(item => item.type === 'extraIncomeCategories');
+
+      const currentGlobal = loadGlobalCategories(user.uid, isGuestMode);
+      if (!hasPendingGlobalCats && remoteCategories !== null) {
+        if (!areCategoryListsEqual(remoteCategories, currentGlobal)) {
+          const catRes = applyRemoteGlobalCategoriesPersistence({
+            controller: persistenceControllerRef.current,
+            userId: user.uid,
+            remoteCats: remoteCategories,
+            currentMonths: latestMonthsDataRef.current,
+            month: monthRef.current,
+            year: yearRef.current,
+            currency: currencyRef.current,
+          });
+          if (!catRes.ok) {
+            remotePullFailed = true;
+          } else {
+            isRemoteSyncRef.current = true;
+            latestMonthsDataRef.current = catRes.nextMonths;
+            setMonthsData(catRes.nextMonths);
+          }
+        }
+      } else if (remoteCategories === null && currentGlobal && currentGlobal.length > 0) {
+        try {
+          await saveGlobalCategoriesToFirestore(user.uid, currentGlobal);
+        } catch (catErr) {
+          console.warn('[Sync] Advertencia al inicializar categorías remotas:', catErr);
+          enqueuePendingCategories(user.uid, currentGlobal);
+          catUploadError = true;
+        }
+      }
+
+      const currentExtraLocal = loadExtraIncomeCategories(user.uid, isGuestMode);
+      if (!hasPendingExtraCats && remoteExtraCategories !== null) {
+        if (!areCategoryListsEqual(remoteExtraCategories, currentExtraLocal)) {
+          const written = saveExtraIncomeCategories(remoteExtraCategories, user.uid, false);
+          const verified = written && verifyExtraIncomeCategoriesPersisted(remoteExtraCategories, user.uid, false);
+          if (!verified) {
+            persistenceControllerRef.current.setCategoryPersistenceFailure(true);
+            remotePullFailed = true;
+          } else {
+            persistenceControllerRef.current.setCategoryPersistenceFailure(false);
+            extraIncomeCategoriesRef.current = remoteExtraCategories;
+            setExtraIncomeCategories(remoteExtraCategories);
+          }
+        }
+      } else if (remoteExtraCategories === null && currentExtraLocal && currentExtraLocal.length > 0) {
+        try {
+          await saveExtraIncomeCategoriesToFirestore(user.uid, currentExtraLocal);
+        } catch (extraCatErr) {
+          console.warn('[Sync] Advertencia al inicializar categorías de ingresos extras remotas:', extraCatErr);
+          enqueuePendingExtraIncomeCategories(user.uid, currentExtraLocal);
+          catUploadError = true;
+        }
+      }
+
+      // 5. Procesar cualquier operación restante en cola (categorías pendientes, preferencias o reintentos)
+      const queueRes = await processPendingSyncQueue(user.uid);
+
+      // 6. Determinar estado de sincronización y desbloquear isCloudSyncReady si todas las operaciones tuvieron éxito
       const syncOutcome = finalizeManualSyncStatus({
         controller: persistenceControllerRef.current,
         userId: user.uid,
@@ -1218,7 +1287,7 @@ function MainApp() {
         remotePullFailed,
         remainingQueueCount: queueRes.remainingCount,
         isOnline,
-        isOfflineSession,
+        isOfflineSession: effectiveOfflineSession,
         hasPendingSyncFn: hasPendingSync,
         unresolvedConflictCount: Object.keys(unresolvedConflictsRef.current).length,
         currentCloudSyncReady: isCloudSyncReadyRef.current,
@@ -1236,13 +1305,20 @@ function MainApp() {
     } finally {
       setIsSyncingManual(false);
     }
-  }, [user, isOnline, isOfflineSession, isFirebaseAuthActive, isGuestMode, currentKey]);
+  }, [user, isOnline, isOfflineSession, isFirebaseAuthActive, isGuestMode, verifySessionStatus]);
 
   // Sincronización con Google Firestore y cola de reintento:
   // Si la sincronización con Google falla o la conexión se interrumpe, se guarda
   // inmediatamente en cola local y se reintenta sincronizar automáticamente en segundo plano.
   useEffect(() => {
-    if (!user || isOfflineSession || !isCloudSyncReady || !isFirebaseAuthActive || auth.currentUser?.uid !== user.uid) return;
+    if (!user || isGuestMode || auth.currentUser?.uid !== user.uid) return;
+
+    if (!isFirebaseAuthActive || isOfflineSession || !isCloudSyncReady) {
+      if (isOnline && !isFirebaseAuthActive && hasPendingSync(user.uid)) {
+        void verifySessionStatus();
+      }
+      return;
+    }
 
     const flushQueue = async () => {
       if (isFlushingRef.current) return;
@@ -1325,7 +1401,7 @@ function MainApp() {
       window.removeEventListener('focus', handleWindowFocus);
       clearInterval(interval);
     };
-  }, [isOnline, user?.uid, isOfflineSession, isCloudSyncReady, isFirebaseAuthActive]);
+  }, [isOnline, user?.uid, isGuestMode, isOfflineSession, isCloudSyncReady, isFirebaseAuthActive, verifySessionStatus]);
 
   const t = useMemo(() => getTranslations(language), [language]);
   const monthNames = useMemo(() => t.months || MONTH_NAMES_ES, [t]);
@@ -1408,6 +1484,12 @@ function MainApp() {
       const currentAlso = prevMap[options.alsoUpdateKey] || createFreshMonthData();
       updatedAlso = options.alsoUpdater(currentAlso);
       nextMap[options.alsoUpdateKey] = updatedAlso;
+    }
+
+    // Track months with genuine financial mutations in this session
+    dirtyFinancialMonthKeysRef.current.add(targetMonthKey);
+    if (options?.alsoUpdateKey && updatedAlso) {
+      dirtyFinancialMonthKeysRef.current.add(options.alsoUpdateKey);
     }
 
     // Immediately update mutable ref and React state
@@ -1650,14 +1732,18 @@ function MainApp() {
   // Values extracted from active month
   const income = activeMonthData.income;
   const savingsRate = activeMonthData.savingsRate ?? 0;
-  const totalSavings = useMemo(() => {
-    return (income * savingsRate) / 100;
-  }, [income, savingsRate]);
   const extraDaysPosition = activeMonthData.extraDaysPosition;
   const categories = activeMonthData.categories;
   const fixedExpenses = activeMonthData.fixedExpenses;
   const variableExpenses = activeMonthData.variableExpenses;
   const extraIncomes = activeMonthData.extraIncomes || [];
+  const totalMonthlyIncome = useMemo(
+    () => computeTotalMonthlyIncome(income, extraIncomes),
+    [income, extraIncomes]
+  );
+  const distributableSavings = useMemo(() => {
+    return (income * savingsRate) / 100;
+  }, [income, savingsRate]);
 
   // Exact calendar calculations
   const daysInMonth = useMemo(() => getDaysInMonth(year, month), [year, month]);
@@ -1687,11 +1773,11 @@ function MainApp() {
     return [];
   }, [monthsData, nextMonthKey, user?.uid, isGuestMode]);
 
-  // Monthly remaining: Income - Fixed Expenses - Total Savings
+  // Monthly remaining for shared jars: Distributable Income - Fixed Expenses - Distributable Savings
   const monthlyRemaining = useMemo(() => {
-    const rem = income - totalFixedExpenses - totalSavings;
+    const rem = income - totalFixedExpenses - distributableSavings;
     return rem > 0 ? rem : 0;
-  }, [income, totalFixedExpenses, totalSavings]);
+  }, [income, totalFixedExpenses, distributableSavings]);
 
   // Calculation details
   const calcDetails = useMemo(() => {
@@ -1719,9 +1805,10 @@ function MainApp() {
         noExtraDaysFormula: t.noExtraDaysFormula,
       },
       activeMonthData.jarAdjustments,
-      extraIncomes
+      extraIncomes,
+      savingsRate
     );
-  }, [year, month, monthlyRemaining, variableExpenses, extraDaysPosition, activeMonthData.jarAdjustments, extraIncomes, t]);
+  }, [year, month, monthlyRemaining, variableExpenses, extraDaysPosition, activeMonthData.jarAdjustments, extraIncomes, savingsRate, t]);
 
   // Handlers for month-isolated state
   const handleSavingsRateChange = (rate: number) => {
@@ -1882,6 +1969,7 @@ function MainApp() {
         const parsed = parseMonthKeyParts(mKey);
         if (!updatedMonth || !parsed) return;
 
+        dirtyFinancialMonthKeysRef.current.add(mKey);
         const opId = generateOpId();
         enqueuePendingMonth(user.uid, mKey, parsed.year, parsed.month, updatedMonth, opId);
 
@@ -2008,7 +2096,10 @@ function MainApp() {
     saveGlobalCategories(updatedGlobal, user?.uid, isGuestMode);
     if (user) {
       const changedMonthKeys = collectChangedMonthKeys(prevMap, nextMap);
-      changedMonthKeys.forEach(k => pendingColorSyncMonthKeysRef.current.add(k));
+      changedMonthKeys.forEach(k => {
+        dirtyFinancialMonthKeysRef.current.add(k);
+        pendingColorSyncMonthKeysRef.current.add(k);
+      });
       pendingColorGlobalCatsRef.current = updatedGlobal;
 
       if (colorSyncDebounceTimerRef.current) {
@@ -2227,6 +2318,7 @@ function MainApp() {
           const mYear = parseInt(yStr, 10);
           const mIdx = parseInt(mStr, 10) - 1;
           if (isNaN(mYear) || isNaN(mIdx)) return;
+          dirtyFinancialMonthKeysRef.current.add(mKey);
           const opId = generateOpId();
           enqueuePendingMonth(user.uid, mKey, mYear, mIdx, updatedMonth, opId);
           if (isCloudSyncReady && canSyncOnline) {
@@ -2246,7 +2338,7 @@ function MainApp() {
     const newExpense: FixedExpense = {
       ...expense,
       amount: safeAmount,
-      id: `f_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      id: `f_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     };
     pendingFixedIdsRef.current.add(newExpense.id);
     deletedFixedIdsRef.current.delete(`${currentKey}::${newExpense.id}`);
@@ -2389,7 +2481,7 @@ function MainApp() {
       ...expense,
       amount: safeAmount,
       date: cleanDate,
-      id: `v_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      id: `v_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     };
 
     pendingExpenseIdsRef.current.add(newExpense.id);
@@ -2478,14 +2570,24 @@ function MainApp() {
     const safeAmount = Number.isFinite(Number(extraIncome.amount)) && Number(extraIncome.amount) >= 0 ? Number(extraIncome.amount) : 0;
     const impactTarget: ExtraIncomeImpactTarget =
       extraIncome.impactTarget === 'income' ? 'income' : 'jar';
+    const rawJarNum = Number(extraIncome.targetJarNumber);
+    const sanitizedJarNum =
+      impactTarget === 'jar' && Number.isInteger(rawJarNum) && rawJarNum >= 1 && rawJarNum <= 5
+        ? rawJarNum
+        : undefined;
 
     const newExtraIncome: ExtraIncome = {
       ...extraIncome,
       amount: safeAmount,
       date: cleanDate,
       impactTarget,
-      id: `ei_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      id: `ei_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     };
+    if (sanitizedJarNum !== undefined) {
+      newExtraIncome.targetJarNumber = sanitizedJarNum;
+    } else {
+      delete newExtraIncome.targetJarNumber;
+    }
 
     pendingExtraIncomeIdsRef.current.add(newExtraIncome.id);
     deletedExtraIncomeIdsRef.current.delete(`${targetKey}::${newExtraIncome.id}`);
@@ -2574,6 +2676,14 @@ function MainApp() {
       sanitizedFields.impactTarget =
         sanitizedFields.impactTarget === 'income' ? 'income' : 'jar';
     }
+    if (sanitizedFields.targetJarNumber !== undefined) {
+      const rawJarNum = Number(sanitizedFields.targetJarNumber);
+      if (Number.isInteger(rawJarNum) && rawJarNum >= 1 && rawJarNum <= 5) {
+        sanitizedFields.targetJarNumber = rawJarNum;
+      } else {
+        delete sanitizedFields.targetJarNumber;
+      }
+    }
 
     const existing = (latestMonthsDataRef.current[currentKey]?.extraIncomes || []).find(ei => ei.id === id);
     const rawNextDate = sanitizedFields.date || existing?.date;
@@ -2591,6 +2701,9 @@ function MainApp() {
         const updatedItem: ExtraIncome = { ...existing, ...sanitizedFields, date: normalizedDate };
         const nextImpactTarget: ExtraIncomeImpactTarget =
           updatedItem.impactTarget === 'income' ? 'income' : 'jar';
+        if (nextImpactTarget === 'income') {
+          delete updatedItem.targetJarNumber;
+        }
         const nextIncomeAdd = nextImpactTarget === 'income' ? (Number(updatedItem.amount) || 0) : 0;
         const [kYear, kMonth] = currentKey.split('-').map(Number);
         const sourceYear = !isNaN(kYear) ? kYear : year;
@@ -2702,9 +2815,14 @@ function MainApp() {
       return {
         ...currentMonth,
         income: nextIncome,
-        extraIncomes: currList.map(ei =>
-          ei.id === id ? { ...ei, ...sanitizedFields } : ei
-        ),
+        extraIncomes: currList.map(ei => {
+          if (ei.id !== id) return ei;
+          const merged: ExtraIncome = { ...ei, ...sanitizedFields };
+          if (merged.impactTarget === 'income') {
+            delete merged.targetJarNumber;
+          }
+          return merged;
+        }),
         jarAdjustments: updatedJarAdjustments,
       };
     });
@@ -2953,6 +3071,7 @@ function MainApp() {
           language={language}
           onLanguageChange={handleLanguageChange}
           syncStatus={syncStatus}
+          unresolvedConflictCount={Object.keys(activeConflicts).length}
           nextMonthExpenses={nextMonthExpenses}
           nextMonthYear={nextYear}
           nextMonth={nextMonth}
@@ -3118,7 +3237,7 @@ function MainApp() {
 
             {/* Primary KPI Summary: Ingreso Neto, Gastos Variables y Barra de Ahorro (Sólo en Vista Completa) */}
             <MetricCards
-              income={income}
+              income={totalMonthlyIncome}
               savingsRate={savingsRate}
               onSavingsRateChange={handleSavingsRateChange}
               currency={currency}
@@ -3168,7 +3287,7 @@ function MainApp() {
               expenses={fixedExpenses}
               categories={categories}
               currency={currency}
-              totalIncome={income}
+              totalIncome={totalMonthlyIncome}
               onAddExpense={handleAddFixedExpense}
               onDeleteExpense={handleDeleteFixedExpense}
               onTogglePaid={handleToggleFixedExpensePaid}
@@ -3230,7 +3349,7 @@ function MainApp() {
               expenses={fixedExpenses}
               categories={categories}
               currency={currency}
-              totalIncome={income}
+              totalIncome={totalMonthlyIncome}
               onAddExpense={handleAddFixedExpense}
               onDeleteExpense={handleDeleteFixedExpense}
               onTogglePaid={handleToggleFixedExpensePaid}
@@ -3562,7 +3681,10 @@ function MainApp() {
                           <div className="flex justify-between gap-2">
                             <span>{t.conflictIncomeLabel}:</span>
                             <span className="font-bold text-slate-900 dark:text-white">
-                              {formatCurrency(Number(localData?.income) || 0, currency)}
+                              {formatCurrency(
+                                computeTotalMonthlyIncome(Number(localData?.income) || 0, localData?.extraIncomes || []),
+                                currency
+                              )}
                             </span>
                           </div>
                           <div className="flex justify-between gap-2">
@@ -3612,7 +3734,10 @@ function MainApp() {
                           <div className="flex justify-between gap-2">
                             <span>{t.conflictIncomeLabel}:</span>
                             <span className="font-bold text-slate-900 dark:text-white">
-                              {formatCurrency(Number(remoteData?.income) || 0, currency)}
+                              {formatCurrency(
+                                computeTotalMonthlyIncome(Number(remoteData?.income) || 0, remoteData?.extraIncomes || []),
+                                currency
+                              )}
                             </span>
                           </div>
                           <div className="flex justify-between gap-2">
@@ -3703,6 +3828,7 @@ function MainApp() {
             onClick={() => setShowUpdateNotice(false)} 
             className="p-1 hover:bg-emerald-700 rounded-lg text-emerald-100 cursor-pointer"
             title={t.closeModal}
+            aria-label={t.closeModal}
           >
             <X className="w-4 h-4" />
           </button>
