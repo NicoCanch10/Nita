@@ -55,7 +55,9 @@ import {
   recoverLocalDataSources,
   hasRealUserContent,
   resolveStorageKeys,
-  areCategoryListsEqual
+  areCategoryListsEqual,
+  loadDeletionTombstones,
+  saveDeletionTombstones
 } from './utils/storage';
 import { useTheme } from './hooks/useTheme';
 import { usePWAUpdate } from './hooks/usePWAUpdate';
@@ -96,6 +98,7 @@ import {
   fetchMonthsFromFirestore,
   fetchGlobalCategoriesFromFirestore,
   fetchExtraIncomeCategoriesFromFirestore,
+  fetchUserProfileFromFirestore,
   subscribeToUserMonths,
   subscribeToGlobalCategories,
   subscribeToExtraIncomeCategories,
@@ -118,6 +121,10 @@ import {
   collectChangedMonthKeys,
   parseMonthKeyParts,
 } from './utils/monthCategorySync';
+import {
+  shouldPullRemoteOnResume,
+  shouldFlushOnBackgroundHide,
+} from './utils/syncLifecycle';
 import { 
   LayoutDashboard, 
   Receipt, 
@@ -140,12 +147,19 @@ function MainApp() {
   const { user, isGuestMode, isOnline, isOfflineSession, isFirebaseAuthActive, verifySessionStatus } = useAuth();
   const isRemoteSyncRef = useRef(false);
   const isFlushingRef = useRef(false);
+  const pullSyncInFlightRef = useRef<Promise<void> | null>(null);
+  const lastAuthoritativeServerSyncAtRef = useRef<number>(0);
   const pendingExpenseIdsRef = useRef<Set<string>>(new Set());
   const pendingFixedIdsRef = useRef<Set<string>>(new Set());
   const pendingExtraIncomeIdsRef = useRef<Set<string>>(new Set());
-  const deletedFixedIdsRef = useRef<Map<string, number>>(new Map());
-  const deletedExpenseIdsRef = useRef<Map<string, number>>(new Map());
-  const deletedExtraIncomeIdsRef = useRef<Map<string, number>>(new Map());
+  const initialTombstones = useMemo(
+    () => loadDeletionTombstones(isGuestMode ? undefined : user?.uid),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+  const deletedFixedIdsRef = useRef<Map<string, number>>(initialTombstones.fixed);
+  const deletedExpenseIdsRef = useRef<Map<string, number>>(initialTombstones.expenses);
+  const deletedExtraIncomeIdsRef = useRef<Map<string, number>>(initialTombstones.extraIncomes);
   const modifiedFixedIdsRef = useRef<Map<string, number>>(new Map());
   const dirtyFinancialMonthKeysRef = useRef<Set<string>>(new Set());
   const unresolvedConflictsRef = useRef<Record<string, MonthConflictInfo>>({});
@@ -155,16 +169,37 @@ function MainApp() {
   const [isConflictModalOpen, setIsConflictModalOpen] = useState(false);
   const [resolvingConflictMonthKey, setResolvingConflictMonthKey] = useState<string | null>(null);
   const [conflictResolveError, setConflictResolveError] = useState<string | null>(null);
+  const [pendingQueueTick, setPendingQueueTick] = useState(0);
+  const flushPendingColorChangesToQueueRef = useRef<(overrideUid?: string) => void>(() => {});
+
+  const persistTombstones = useCallback(
+    (overrideUid?: string | null) => {
+      const targetUid = overrideUid !== undefined ? overrideUid : (isGuestMode ? undefined : user?.uid);
+      if (!targetUid) return;
+      saveDeletionTombstones(targetUid, {
+        fixed: deletedFixedIdsRef.current,
+        expenses: deletedExpenseIdsRef.current,
+        extraIncomes: deletedExtraIncomeIdsRef.current,
+      });
+    },
+    [user?.uid, isGuestMode]
+  );
 
   useEffect(() => {
     dirtyFinancialMonthKeysRef.current.clear();
+    lastAuthoritativeServerSyncAtRef.current = 0;
+    const loadedTombstones = loadDeletionTombstones(isGuestMode ? undefined : user?.uid);
+    deletedFixedIdsRef.current = loadedTombstones.fixed;
+    deletedExpenseIdsRef.current = loadedTombstones.expenses;
+    deletedExtraIncomeIdsRef.current = loadedTombstones.extraIncomes;
     const loaded = user ? getPendingConflicts(user.uid) : {};
     unresolvedConflictsRef.current = loaded;
     setActiveConflicts(loaded);
     setIsConflictModalOpen(false);
     setConflictResolveError(null);
     setResolvingConflictMonthKey(null);
-  }, [user?.uid]);
+    setPendingQueueTick(prev => prev + 1);
+  }, [user?.uid, isGuestMode]);
 
   useEffect(() => {
     if (Object.keys(activeConflicts).length === 0) {
@@ -398,7 +433,7 @@ function MainApp() {
 
     window.addEventListener('resize', updateHeight);
     return () => window.removeEventListener('resize', updateHeight);
-  }, [isGuestMode, isWaitingInitialOnlineSync]);
+  }, [isGuestMode, isWaitingInitialOnlineSync, isOnline, isOfflineSession]);
 
   // Synchronous mutable references to avoid stale closure state across async operations
   const monthsDataRef = useRef(monthsData);
@@ -511,14 +546,28 @@ function MainApp() {
     setLanguage(code);
     languageRef.current = code;
     saveSelectedLanguage(code, isGuestMode ? undefined : user?.uid, isGuestMode);
-    if (user) {
+    if (user && !isGuestMode) {
       if (isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
-        saveUserPreferencesToFirestore(user.uid, { language: code }).catch(() => {
-          enqueuePendingPreferences(user.uid, { language: code });
-          setSyncStatus('error');
-        });
+        const opId = generateOpId();
+        enqueuePendingPreferences(user.uid, { language: code }, opId);
+        setPendingQueueTick(t => t + 1);
+        saveUserPreferencesToFirestore(user.uid, { language: code })
+          .then(() => {
+            removePendingSyncItemIfMatch(`${user.uid}_preferences`, opId);
+            setPendingQueueTick(t => t + 1);
+            if (canDeclareSyncedHelperRef.current()) {
+              setSyncStatus('synced');
+            }
+          })
+          .catch(() => {
+            setSyncStatus(isOnlineRef.current ? 'error' : 'offline');
+          });
       } else {
         enqueuePendingPreferences(user.uid, { language: code });
+        setPendingQueueTick(t => t + 1);
+        if (!isOnline || isOfflineSession) {
+          setSyncStatus('offline');
+        }
       }
     }
   };
@@ -554,14 +603,28 @@ function MainApp() {
     currencyRef.current = newCurrency;
     const targetVersion = persistenceControllerRef.current.incrementMutationVersion();
     commitBudgetSnapshot(latestMonthsDataRef.current, targetVersion, { currency: newCurrency });
-    if (user) {
+    if (user && !isGuestMode) {
       if (isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
-        saveUserPreferencesToFirestore(user.uid, { currency: newCurrency }).catch(() => {
-          enqueuePendingPreferences(user.uid, { currency: newCurrency });
-          setSyncStatus('error');
-        });
+        const opId = generateOpId();
+        enqueuePendingPreferences(user.uid, { currency: newCurrency }, opId);
+        setPendingQueueTick(t => t + 1);
+        saveUserPreferencesToFirestore(user.uid, { currency: newCurrency })
+          .then(() => {
+            removePendingSyncItemIfMatch(`${user.uid}_preferences`, opId);
+            setPendingQueueTick(t => t + 1);
+            if (canDeclareSyncedHelperRef.current()) {
+              setSyncStatus('synced');
+            }
+          })
+          .catch(() => {
+            setSyncStatus(isOnlineRef.current ? 'error' : 'offline');
+          });
       } else {
         enqueuePendingPreferences(user.uid, { currency: newCurrency });
+        setPendingQueueTick(t => t + 1);
+        if (!isOnline || isOfflineSession) {
+          setSyncStatus('offline');
+        }
       }
     }
   };
@@ -656,9 +719,13 @@ function MainApp() {
 
       const pendingItems = getPendingSyncQueue(user.uid);
       const pendingMonthMap = new Map<string, MonthData>();
+      const pendingBaseMonthMap = new Map<string, MonthData>();
       for (const item of pendingItems) {
         if (item.type === 'month' && item.monthKey && item.data) {
           pendingMonthMap.set(item.monthKey, item.data);
+          if (item.baseData) {
+            pendingBaseMonthMap.set(item.monthKey, item.baseData);
+          }
         }
       }
       const pendingMonthKeys = new Set(pendingMonthMap.keys());
@@ -680,47 +747,54 @@ function MainApp() {
         }
       }
 
-      // 2. Meses locales con operaciones pendientes (fusionando con cambios remotos por ID y tombstones)
-      // 3. Meses locales que realmente no existen en Firestore y deben sincronizarse
+      // 2. Meses en cola pendiente (incluidos meses vaciados tras reset/borrado total que omita recoverLocalDataSources)
+      // 3. Meses locales recuperados que realmente no existen en Firestore y deben sincronizarse
       const dirtyKeys = dirtyFinancialMonthKeysRef.current;
       const recoveredLocal = recoverLocalDataSources(user.uid);
       const newlyDiscoveredToEnqueue: Array<{ key: string; y: number; m: number; data: MonthData }> = [];
 
-      for (const [mKey, rData] of Object.entries(recoveredLocal)) {
-        if (!rData) continue;
-        if (pendingMonthKeys.has(mKey)) {
-          const localCandidate =
-            dirtyKeys.has(mKey) && latestMonthsDataRef.current[mKey]
-              ? latestMonthsDataRef.current[mKey]
-              : pendingMonthMap.get(mKey) || rData;
-          const remoteMonth = remoteMonths[mKey];
-          if (remoteMonth) {
-            const merged = mergeQueuedMonthWithRemote({
-              monthKey: mKey,
-              localData: localCandidate,
-              remoteData: remoteMonth,
-              pendingExpenseIds: pendingExpenseIdsRef.current,
-              pendingFixedIds: pendingFixedIdsRef.current,
-              pendingExtraIncomeIds: pendingExtraIncomeIdsRef.current,
-              deletedExpenseIds: deletedExpenseIdsRef.current,
-              deletedFixedIds: deletedFixedIdsRef.current,
-              deletedExtraIncomeIds: deletedExtraIncomeIdsRef.current,
-              modifiedFixedIds: modifiedFixedIdsRef.current,
-              isMonthInQueue: true,
+      for (const [mKey, queuedMonth] of pendingMonthMap.entries()) {
+        if (nextConflicts[mKey]) continue;
+        const localCandidate =
+          dirtyKeys.has(mKey) && latestMonthsDataRef.current[mKey]
+            ? latestMonthsDataRef.current[mKey]
+            : queuedMonth;
+        const remoteMonth = remoteMonths[mKey];
+        if (remoteMonth) {
+          const merged = mergeQueuedMonthWithRemote({
+            monthKey: mKey,
+            localData: localCandidate,
+            remoteData: remoteMonth,
+            baseData: pendingBaseMonthMap.get(mKey),
+            pendingExpenseIds: pendingExpenseIdsRef.current,
+            pendingFixedIds: pendingFixedIdsRef.current,
+            pendingExtraIncomeIds: pendingExtraIncomeIdsRef.current,
+            deletedExpenseIds: deletedExpenseIdsRef.current,
+            deletedFixedIds: deletedFixedIdsRef.current,
+            deletedExtraIncomeIds: deletedExtraIncomeIdsRef.current,
+            modifiedFixedIds: modifiedFixedIdsRef.current,
+            isMonthInQueue: true,
+          });
+          finalMonths[mKey] = merged;
+          if (!areMonthDataEqual(merged, remoteMonth)) {
+            const parsed = parseMonthKeyParts(mKey);
+            const y = parsed ? parsed.year : yearRef.current;
+            const m = parsed ? parsed.month : monthRef.current;
+            enqueuePendingMonth(user.uid, mKey, y, m, merged, generateOpId(), {
+              baseData: remoteMonth,
+              replaceBaseData: true,
             });
-            finalMonths[mKey] = merged;
-            if (!areMonthDataEqual(merged, remoteMonth)) {
-              const parsed = parseMonthKeyParts(mKey);
-              const y = parsed ? parsed.year : yearRef.current;
-              const m = parsed ? parsed.month : monthRef.current;
-              enqueuePendingMonth(user.uid, mKey, y, m, merged, generateOpId());
-            } else {
-              removePendingSyncItemUnconditionally(`${user.uid}_month_${mKey}`);
-            }
           } else {
-            finalMonths[mKey] = localCandidate;
+            removePendingSyncItemUnconditionally(`${user.uid}_month_${mKey}`);
           }
-        } else if (!finalMonths[mKey] && hasRealUserContent(rData)) {
+        } else {
+          finalMonths[mKey] = localCandidate;
+        }
+      }
+
+      for (const [mKey, rData] of Object.entries(recoveredLocal)) {
+        if (!rData || pendingMonthKeys.has(mKey) || nextConflicts[mKey]) continue;
+        if (!finalMonths[mKey] && hasRealUserContent(rData)) {
           // Mes local que realmente NO existe en Firestore: debe sincronizarse
           finalMonths[mKey] = rData;
           const [yStr, moStr] = mKey.split('-');
@@ -792,7 +866,9 @@ function MainApp() {
       }
 
       // Persistencia local y conflictos confirmados: actualizar estado de React
+      persistTombstones(user.uid);
       dirtyFinancialMonthKeysRef.current.clear();
+      lastAuthoritativeServerSyncAtRef.current = Date.now();
       isServerConfirmedInitDone = true;
       isRemoteSyncRef.current = true;
       unresolvedConflictsRef.current = nextConflicts;
@@ -813,18 +889,30 @@ function MainApp() {
         applyIncomingExtraIncomeCategories(bufferedExtra);
       }
 
-      // Procesar cola pendiente si hubiese (incluyendo las subidas encoladas)
+      // Procesar cola pendiente si hubiese (incluyendo las subidas encoladas) de forma serializada
       const queue = getPendingSyncQueue(user.uid);
+      setPendingQueueTick(t => t + 1);
       if (queue.length > 0) {
         setSyncStatus('syncing');
-        processPendingSyncQueue(user.uid).then(() => {
-          if (!isMounted) return;
-          const canSync = canDeclareSyncedHelperRef.current();
-          setSyncStatus(canSync ? 'synced' : 'error');
-        }).catch(() => {
-          if (!isMounted) return;
-          setSyncStatus('error');
-        });
+        if (!isFlushingRef.current) {
+          isFlushingRef.current = true;
+          processPendingSyncQueue(user.uid)
+            .then(() => {
+              if (!isMounted) return;
+              persistTombstones(user.uid);
+              setPendingQueueTick(t => t + 1);
+              const canSync = canDeclareSyncedHelperRef.current();
+              setSyncStatus(canSync ? 'synced' : 'error');
+            })
+            .catch(() => {
+              if (!isMounted) return;
+              setPendingQueueTick(t => t + 1);
+              setSyncStatus('error');
+            })
+            .finally(() => {
+              isFlushingRef.current = false;
+            });
+        }
       } else {
         const canSync = canDeclareSyncedHelperRef.current();
         setSyncStatus(canSync ? 'synced' : 'error');
@@ -892,9 +980,14 @@ function MainApp() {
             return;
           }
 
+          if (!fromCache) {
+            lastAuthoritativeServerSyncAtRef.current = Date.now();
+            persistTombstones(user.uid);
+          }
           isRemoteSyncRef.current = true;
           latestMonthsDataRef.current = updatedMonths;
           setMonthsData(updatedMonths);
+          setPendingQueueTick(t => t + 1);
           setSyncStatus(canDeclareSyncedHelperRef.current() ? 'synced' : 'error');
         }
       },
@@ -989,15 +1082,19 @@ function MainApp() {
       user.uid,
       (profile) => {
         if (!isMounted) return;
+        const pendingPrefItem = getPendingSyncQueue(user.uid).find(item => item.type === 'preferences');
+        const pendingCurrency = pendingPrefItem?.preferences?.currency;
+        const pendingLanguage = pendingPrefItem?.preferences?.language;
+
         let currencyChanged = false;
         let newCurrency = currencyRef.current;
-        if (profile.currency && profile.currency !== currencyRef.current) {
+        if (profile.currency && !pendingCurrency && profile.currency !== currencyRef.current) {
           setCurrency(profile.currency);
           currencyRef.current = profile.currency;
           newCurrency = profile.currency;
           currencyChanged = true;
         }
-        if (profile.language && profile.language !== languageRef.current) {
+        if (profile.language && !pendingLanguage && profile.language !== languageRef.current) {
           setLanguage(profile.language);
           languageRef.current = profile.language;
           saveSelectedLanguage(profile.language, isGuestMode ? undefined : user?.uid, isGuestMode);
@@ -1031,32 +1128,96 @@ function MainApp() {
     };
   }, [user?.uid, isOnline, isOfflineSession, isFirebaseAuthActive]);
 
-  // Auto-sincronización instantánea al desbloquear el teléfono o regresar a la pestaña
+  // Auto-sincronización al desbloquear, regresar a la pestaña, reconectar o ocultar app
   useEffect(() => {
     const handleVisibilityOrFocus = () => {
+      if (!user || isGuestMode) return;
+      flushPendingColorChangesToQueueRef.current(user.uid);
+
       if (
-        document.visibilityState === 'visible' &&
-        user &&
+        typeof document !== 'undefined' &&
+        shouldFlushOnBackgroundHide({
+          visibilityState: document.visibilityState,
+          hasUser: Boolean(user),
+          isGuestMode,
+          isOnline,
+          isOfflineSession,
+          isFirebaseAuthActive,
+          hasPendingQueue: hasPendingSync(user.uid),
+        }) &&
+        auth.currentUser?.uid === user.uid &&
+        !isFlushingRef.current
+      ) {
+        isFlushingRef.current = true;
+        processPendingSyncQueue(user.uid)
+          .catch(() => {})
+          .finally(() => {
+            isFlushingRef.current = false;
+            setPendingQueueTick(t => t + 1);
+          });
+        return;
+      }
+
+      if (
+        (typeof document === 'undefined' || document.visibilityState === 'visible') &&
+        (typeof navigator === 'undefined' || navigator.onLine) &&
         isOnline &&
-        !isGuestMode &&
         auth.currentUser?.uid === user.uid
       ) {
         if (!isFirebaseAuthActive) {
-          if (hasPendingSync(user.uid)) {
-            void verifySessionStatus();
-          }
+          void verifySessionStatus();
           return;
         }
-        if (!isOfflineSession) {
-          processPendingSyncQueue(user.uid).catch(() => {});
+        if (
+          shouldPullRemoteOnResume({
+            hasUser: Boolean(user),
+            isGuestMode,
+            isOnline,
+            isOfflineSession,
+            isFirebaseAuthActive,
+            isCloudSyncReady: isCloudSyncReadyRef.current,
+            hasPendingQueue: hasPendingSync(user.uid),
+            syncStatus: syncStatusRef.current,
+            lastServerSyncAt: lastAuthoritativeServerSyncAtRef.current,
+            now: Date.now(),
+          })
+        ) {
+          void performPullFirstSyncRef.current({ showManualSpinner: false });
         }
       }
     };
-    window.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    const handleOnlineReconnect = () => {
+      if (!user || isGuestMode) return;
+      flushPendingColorChangesToQueueRef.current(user.uid);
+      if (auth.currentUser?.uid === user.uid) {
+        if (!isFirebaseAuthActive) {
+          void verifySessionStatus();
+        } else if (!isOfflineSession) {
+          void performPullFirstSyncRef.current({ showManualSpinner: false });
+        }
+      }
+    };
+
+    const handleOfflineFlush = () => {
+      if (!user || isGuestMode) return;
+      flushPendingColorChangesToQueueRef.current(user.uid);
+      setSyncStatus('offline');
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('pageshow', handleVisibilityOrFocus);
+    window.addEventListener('pagehide', handleVisibilityOrFocus);
+    window.addEventListener('online', handleOnlineReconnect);
+    window.addEventListener('offline', handleOfflineFlush);
     return () => {
-      window.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('pageshow', handleVisibilityOrFocus);
+      window.removeEventListener('pagehide', handleVisibilityOrFocus);
+      window.removeEventListener('online', handleOnlineReconnect);
+      window.removeEventListener('offline', handleOfflineFlush);
     };
   }, [user?.uid, isFirebaseAuthActive, isOnline, isOfflineSession, isGuestMode, verifySessionStatus]);
 
@@ -1082,239 +1243,326 @@ function MainApp() {
     setActiveConflicts(storedConflicts);
   }, [user?.uid, isGuestMode]);
 
-  // Sincronización manual forzada e inmediata entre todos los dispositivos del usuario (Pull First)
-  const handleManualSync = useCallback(async () => {
+  // Sincronización Pull-First compartida entre sincronización manual, regreso tras inactividad (1h+) y cola pendiente
+  const performPullFirstSync = useCallback(async (options?: { showManualSpinner?: boolean }) => {
+    const showManualSpinner = Boolean(options?.showManualSpinner);
     if (!user || isGuestMode) return;
+    flushPendingColorChangesToQueueRef.current(user.uid);
+
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setSyncStatus('offline');
       return;
     }
 
-    let effectiveOfflineSession = isOfflineSession;
-    let sessionReady = !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid;
-    if (!sessionReady) {
-      if (auth.currentUser?.uid === user.uid) {
-        const verified = await verifySessionStatus();
-        sessionReady = verified;
-        if (verified) {
-          effectiveOfflineSession = false;
+    if (pullSyncInFlightRef.current) {
+      if (showManualSpinner) {
+        setIsSyncingManual(true);
+        try {
+          await pullSyncInFlightRef.current;
+        } finally {
+          setIsSyncingManual(false);
         }
+      } else {
+        await pullSyncInFlightRef.current;
       }
-      if (!sessionReady) {
-        setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'unauthenticated');
-        return;
-      }
+      return;
     }
 
-    setIsSyncingManual(true);
-    setSyncStatus('syncing');
+    const executePullSync = (async () => {
+      let effectiveOfflineSession = isOfflineSessionRef.current;
+      let sessionReady =
+        !effectiveOfflineSession &&
+        isFirebaseAuthActiveRef.current &&
+        auth.currentUser?.uid === user.uid;
 
-    try {
-      // 1. Descargar primero el estado autoritativo desde Google Firestore (evitando caché obsoleta)
-      const [remoteMonths, remoteCategories, remoteExtraCategories] = await Promise.all([
-        fetchMonthsFromFirestore(user.uid),
-        fetchGlobalCategoriesFromFirestore(user.uid),
-        fetchExtraIncomeCategoriesFromFirestore(user.uid),
-      ]);
-
-      // 2. Identificar operaciones locales pendientes en cola y cambios financieros de esta sesión
-      const pendingItems = getPendingSyncQueue(user.uid);
-      const queuedMonths: Record<string, MonthData> = {};
-      const pendingMonthKeys = new Set<string>();
-      for (const item of pendingItems) {
-        if (item.type === 'month' && item.monthKey && item.data) {
-          queuedMonths[item.monthKey] = item.data;
-          pendingMonthKeys.add(item.monthKey);
+      if (!sessionReady) {
+        if (auth.currentUser?.uid === user.uid) {
+          const verified = await verifySessionStatus();
+          sessionReady = verified;
+          if (verified) {
+            effectiveOfflineSession = false;
+          }
+        }
+        if (!sessionReady) {
+          setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'unauthenticated');
+          return;
         }
       }
 
-      const reconciled = reconcileManualSyncMonths({
-        remoteMonths,
-        localMonths: latestMonthsDataRef.current,
-        queuedMonths,
-        activeConflicts: unresolvedConflictsRef.current,
-        pendingMonthKeys,
-        dirtyMonthKeys: dirtyFinancialMonthKeysRef.current,
-        pendingExpenseIds: pendingExpenseIdsRef.current,
-        pendingFixedIds: pendingFixedIdsRef.current,
-        pendingExtraIncomeIds: pendingExtraIncomeIdsRef.current,
-        deletedExpenseIds: deletedExpenseIdsRef.current,
-        deletedFixedIds: deletedFixedIdsRef.current,
-        deletedExtraIncomeIds: deletedExtraIncomeIdsRef.current,
-        modifiedFixedIds: modifiedFixedIdsRef.current,
-      });
-
-      const postPullRes = applyPostInitMonthsPersistence<MonthConflictInfo>({
-        controller: persistenceControllerRef.current,
-        userId: user.uid,
-        updatedMonths: reconciled.mergedMonths,
-        updatedConflicts: reconciled.updatedConflicts,
-        month: monthRef.current,
-        year: yearRef.current,
-        currency: currencyRef.current,
-        saveBudgetFn: saveBudgetState,
-        saveConflictsFn: savePendingConflicts,
-        onConflictsPersisted: (persistedConflicts) => {
-          unresolvedConflictsRef.current = persistedConflicts;
-          setActiveConflicts(persistedConflicts);
-        },
-      });
-
-      if (!postPullRes.conflictsSaved || !postPullRes.ok) {
-        setSyncStatus('error');
-        return;
+      if (showManualSpinner) {
+        setIsSyncingManual(true);
+      }
+      if (showManualSpinner || hasPendingSync(user.uid) || syncStatusRef.current === 'error' || !isCloudSyncReadyRef.current) {
+        setSyncStatus('syncing');
       }
 
-      isRemoteSyncRef.current = true;
-      latestMonthsDataRef.current = reconciled.mergedMonths;
-      setMonthsData(reconciled.mergedMonths);
+      try {
+        // 1. Descargar primero el estado autoritativo desde Google Firestore (evitando caché obsoleta)
+        const [remoteMonths, remoteCategories, remoteExtraCategories, remoteProfile] = await Promise.all([
+          fetchMonthsFromFirestore(user.uid),
+          fetchGlobalCategoriesFromFirestore(user.uid),
+          fetchExtraIncomeCategoriesFromFirestore(user.uid),
+          fetchUserProfileFromFirestore(user.uid),
+        ]);
 
-      // 3. Re-encolar meses fusionados pendientes de subida y subir únicamente monthsToUpload
-      const uploadOps: Record<string, string> = {};
-      for (const [mKey, mergedMonth] of Object.entries(reconciled.monthsToUpload)) {
-        if (unresolvedConflictsRef.current[mKey]) continue;
-        const parsed = parseMonthKeyParts(mKey);
-        const y = parsed ? parsed.year : yearRef.current;
-        const m = parsed ? parsed.month : monthRef.current;
-        const opId = generateOpId();
-        const persistedOpId = enqueuePendingMonth(user.uid, mKey, y, m, mergedMonth, opId);
-        if (persistedOpId) {
-          uploadOps[mKey] = persistedOpId;
+        // 2. Identificar operaciones locales pendientes en cola y cambios financieros de esta sesión
+        const pendingItems = getPendingSyncQueue(user.uid);
+        const queuedMonths: Record<string, MonthData> = {};
+        const queuedBaseMonths: Record<string, MonthData> = {};
+        const pendingMonthKeys = new Set<string>();
+        let pendingPrefs: { currency?: CurrencyCode; language?: string } | undefined;
+        for (const item of pendingItems) {
+          if (item.type === 'month' && item.monthKey && item.data) {
+            queuedMonths[item.monthKey] = item.data;
+            if (item.baseData) {
+              queuedBaseMonths[item.monthKey] = item.baseData;
+            }
+            pendingMonthKeys.add(item.monthKey);
+          } else if (item.type === 'preferences' && item.preferences) {
+            pendingPrefs = item.preferences;
+          }
         }
-      }
 
-      const uploadPromises = Object.entries(reconciled.monthsToUpload)
-        .filter(([mKey]) => !unresolvedConflictsRef.current[mKey])
-        .map(([mKey, mData]) => {
+        const reconciled = reconcileManualSyncMonths({
+          remoteMonths,
+          localMonths: latestMonthsDataRef.current,
+          queuedMonths,
+          queuedBaseMonths,
+          activeConflicts: unresolvedConflictsRef.current,
+          pendingMonthKeys,
+          dirtyMonthKeys: dirtyFinancialMonthKeysRef.current,
+          pendingExpenseIds: pendingExpenseIdsRef.current,
+          pendingFixedIds: pendingFixedIdsRef.current,
+          pendingExtraIncomeIds: pendingExtraIncomeIdsRef.current,
+          deletedExpenseIds: deletedExpenseIdsRef.current,
+          deletedFixedIds: deletedFixedIdsRef.current,
+          deletedExtraIncomeIds: deletedExtraIncomeIdsRef.current,
+          modifiedFixedIds: modifiedFixedIdsRef.current,
+        });
+
+        let activeCurrencyForSave = currencyRef.current;
+        if (remoteProfile) {
+          if (remoteProfile.currency && !pendingPrefs?.currency && remoteProfile.currency !== currencyRef.current) {
+            setCurrency(remoteProfile.currency);
+            currencyRef.current = remoteProfile.currency;
+            activeCurrencyForSave = remoteProfile.currency;
+          }
+          if (remoteProfile.language && !pendingPrefs?.language && remoteProfile.language !== languageRef.current) {
+            setLanguage(remoteProfile.language);
+            languageRef.current = remoteProfile.language;
+            saveSelectedLanguage(remoteProfile.language, user.uid, false);
+          }
+        }
+
+        const postPullRes = applyPostInitMonthsPersistence<MonthConflictInfo>({
+          controller: persistenceControllerRef.current,
+          userId: user.uid,
+          updatedMonths: reconciled.mergedMonths,
+          updatedConflicts: reconciled.updatedConflicts,
+          month: monthRef.current,
+          year: yearRef.current,
+          currency: activeCurrencyForSave,
+          saveBudgetFn: saveBudgetState,
+          saveConflictsFn: savePendingConflicts,
+          onConflictsPersisted: (persistedConflicts) => {
+            unresolvedConflictsRef.current = persistedConflicts;
+            setActiveConflicts(persistedConflicts);
+          },
+        });
+
+        if (!postPullRes.conflictsSaved || !postPullRes.ok) {
+          setSyncStatus('error');
+          return;
+        }
+
+        isRemoteSyncRef.current = true;
+        latestMonthsDataRef.current = reconciled.mergedMonths;
+        setMonthsData(reconciled.mergedMonths);
+        persistTombstones(user.uid);
+
+        // Limpiar elementos de cola cuyo resultado ya coincide con la nube
+        for (const mKey of pendingMonthKeys) {
+          if (!reconciled.monthsToUpload[mKey] && !unresolvedConflictsRef.current[mKey]) {
+            removePendingSyncItemUnconditionally(`${user.uid}_month_${mKey}`);
+          }
+        }
+
+        // 3. Re-encolar meses fusionados pendientes de subida y subir únicamente monthsToUpload
+        const uploadOps: Record<string, string> = {};
+        for (const [mKey, mergedMonth] of Object.entries(reconciled.monthsToUpload)) {
+          if (unresolvedConflictsRef.current[mKey]) continue;
           const parsed = parseMonthKeyParts(mKey);
           const y = parsed ? parsed.year : yearRef.current;
           const m = parsed ? parsed.month : monthRef.current;
-          const opId = uploadOps[mKey];
-          return saveMonthToFirestoreSerialized(user.uid, mKey, y, m, mData).then(() => {
-            dirtyFinancialMonthKeysRef.current.delete(mKey);
-            if (opId) {
-              removePendingMonthFromQueue(user.uid, mKey, opId);
-            } else {
-              removePendingSyncItemUnconditionally(`${user.uid}_month_${mKey}`);
-            }
+          const opId = generateOpId();
+          const persistedOpId = enqueuePendingMonth(user.uid, mKey, y, m, mergedMonth, opId, {
+            baseData: remoteMonths[mKey],
+            replaceBaseData: true,
           });
-        });
+          if (persistedOpId) {
+            uploadOps[mKey] = persistedOpId;
+          }
+        }
 
-      const results = await Promise.allSettled(uploadPromises);
-      const hasErrors = results.some(r => r.status === 'rejected');
-      if (hasErrors) {
-        console.warn('[Sync] Advertencia: algunos meses no pudieron subirse inmediatamente');
-      } else {
-        dirtyFinancialMonthKeysRef.current.clear();
-      }
+        const uploadPromises = Object.entries(reconciled.monthsToUpload)
+          .filter(([mKey]) => !unresolvedConflictsRef.current[mKey])
+          .map(([mKey, mData]) => {
+            const parsed = parseMonthKeyParts(mKey);
+            const y = parsed ? parsed.year : yearRef.current;
+            const m = parsed ? parsed.month : monthRef.current;
+            const opId = uploadOps[mKey];
+            return saveMonthToFirestoreSerialized(user.uid, mKey, y, m, mData).then(() => {
+              if (opId) {
+                const removed = removePendingMonthFromQueue(user.uid, mKey, opId);
+                if (removed) {
+                  dirtyFinancialMonthKeysRef.current.delete(mKey);
+                }
+              } else {
+                removePendingSyncItemUnconditionally(`${user.uid}_month_${mKey}`);
+                dirtyFinancialMonthKeysRef.current.delete(mKey);
+              }
+            });
+          });
 
-      // 4. Reconciliar categorías globales y de ingresos extras respetando operaciones pendientes en cola
-      let catUploadError = false;
-      let remotePullFailed = false;
-      const postUploadQueue = getPendingSyncQueue(user.uid);
-      const hasPendingGlobalCats = postUploadQueue.some(item => item.type === 'categories');
-      const hasPendingExtraCats = postUploadQueue.some(item => item.type === 'extraIncomeCategories');
+        const results = await Promise.allSettled(uploadPromises);
+        const hasErrors = results.some(r => r.status === 'rejected');
+        if (hasErrors) {
+          console.warn('[Sync] Advertencia: algunos meses no pudieron subirse inmediatamente');
+        } else if (getPendingSyncQueue(user.uid).filter(i => i.type === 'month').length === 0) {
+          dirtyFinancialMonthKeysRef.current.clear();
+        }
+        persistTombstones(user.uid);
+        setPendingQueueTick(t => t + 1);
 
-      const currentGlobal = loadGlobalCategories(user.uid, isGuestMode);
-      if (!hasPendingGlobalCats && remoteCategories !== null) {
-        if (!areCategoryListsEqual(remoteCategories, currentGlobal)) {
-          const catRes = applyRemoteGlobalCategoriesPersistence({
-            controller: persistenceControllerRef.current,
-            userId: user.uid,
-            remoteCats: remoteCategories,
-            currentMonths: latestMonthsDataRef.current,
+        // 4. Reconciliar categorías globales y de ingresos extras respetando operaciones pendientes en cola
+        let catUploadError = false;
+        let remotePullFailed = false;
+        const postUploadQueue = getPendingSyncQueue(user.uid);
+        const hasPendingGlobalCats = postUploadQueue.some(item => item.type === 'categories');
+        const hasPendingExtraCats = postUploadQueue.some(item => item.type === 'extraIncomeCategories');
+
+        const currentGlobal = loadGlobalCategories(user.uid, isGuestMode);
+        if (!hasPendingGlobalCats && remoteCategories !== null) {
+          if (!areCategoryListsEqual(remoteCategories, currentGlobal)) {
+            const catRes = applyRemoteGlobalCategoriesPersistence({
+              controller: persistenceControllerRef.current,
+              userId: user.uid,
+              remoteCats: remoteCategories,
+              currentMonths: latestMonthsDataRef.current,
+              month: monthRef.current,
+              year: yearRef.current,
+              currency: currencyRef.current,
+            });
+            if (!catRes.ok) {
+              remotePullFailed = true;
+            } else {
+              isRemoteSyncRef.current = true;
+              latestMonthsDataRef.current = catRes.nextMonths;
+              setMonthsData(catRes.nextMonths);
+            }
+          }
+        } else if (remoteCategories === null && currentGlobal && currentGlobal.length > 0) {
+          try {
+            await saveGlobalCategoriesToFirestore(user.uid, currentGlobal);
+          } catch (catErr) {
+            console.warn('[Sync] Advertencia al inicializar categorías remotas:', catErr);
+            enqueuePendingCategories(user.uid, currentGlobal);
+            catUploadError = true;
+          }
+        }
+
+        const currentExtraLocal = loadExtraIncomeCategories(user.uid, isGuestMode);
+        if (!hasPendingExtraCats && remoteExtraCategories !== null) {
+          if (!areCategoryListsEqual(remoteExtraCategories, currentExtraLocal)) {
+            const written = saveExtraIncomeCategories(remoteExtraCategories, user.uid, false);
+            const verified = written && verifyExtraIncomeCategoriesPersisted(remoteExtraCategories, user.uid, false);
+            if (!verified) {
+              persistenceControllerRef.current.setCategoryPersistenceFailure(true);
+              remotePullFailed = true;
+            } else {
+              persistenceControllerRef.current.setCategoryPersistenceFailure(false);
+              extraIncomeCategoriesRef.current = remoteExtraCategories;
+              setExtraIncomeCategories(remoteExtraCategories);
+            }
+          }
+        } else if (remoteExtraCategories === null && currentExtraLocal && currentExtraLocal.length > 0) {
+          try {
+            await saveExtraIncomeCategoriesToFirestore(user.uid, currentExtraLocal);
+          } catch (extraCatErr) {
+            console.warn('[Sync] Advertencia al inicializar categorías de ingresos extras remotas:', extraCatErr);
+            enqueuePendingExtraIncomeCategories(user.uid, currentExtraLocal);
+            catUploadError = true;
+          }
+        }
+
+        // 5. Procesar cualquier operación restante en cola (categorías pendientes, preferencias o reintentos)
+        const queueRes = await processPendingSyncQueue(user.uid);
+
+        // 6. Determinar estado de sincronización y desbloquear isCloudSyncReady si todas las operaciones tuvieron éxito
+        const syncOutcome = finalizeManualSyncStatus({
+          controller: persistenceControllerRef.current,
+          userId: user.uid,
+          currentSnapshot: {
             month: monthRef.current,
             year: yearRef.current,
             currency: currencyRef.current,
-          });
-          if (!catRes.ok) {
-            remotePullFailed = true;
-          } else {
-            isRemoteSyncRef.current = true;
-            latestMonthsDataRef.current = catRes.nextMonths;
-            setMonthsData(catRes.nextMonths);
-          }
-        }
-      } else if (remoteCategories === null && currentGlobal && currentGlobal.length > 0) {
-        try {
-          await saveGlobalCategoriesToFirestore(user.uid, currentGlobal);
-        } catch (catErr) {
-          console.warn('[Sync] Advertencia al inicializar categorías remotas:', catErr);
-          enqueuePendingCategories(user.uid, currentGlobal);
-          catUploadError = true;
-        }
-      }
+            monthsData: latestMonthsDataRef.current,
+          },
+          hasUploadErrors: hasErrors,
+          catUploadError,
+          remotePullFailed,
+          remainingQueueCount: queueRes.remainingCount,
+          isOnline: isOnlineRef.current,
+          isOfflineSession: effectiveOfflineSession,
+          hasPendingSyncFn: hasPendingSync,
+          unresolvedConflictCount: Object.keys(unresolvedConflictsRef.current).length,
+          currentCloudSyncReady: isCloudSyncReadyRef.current,
+        });
 
-      const currentExtraLocal = loadExtraIncomeCategories(user.uid, isGuestMode);
-      if (!hasPendingExtraCats && remoteExtraCategories !== null) {
-        if (!areCategoryListsEqual(remoteExtraCategories, currentExtraLocal)) {
-          const written = saveExtraIncomeCategories(remoteExtraCategories, user.uid, false);
-          const verified = written && verifyExtraIncomeCategoriesPersisted(remoteExtraCategories, user.uid, false);
-          if (!verified) {
-            persistenceControllerRef.current.setCategoryPersistenceFailure(true);
-            remotePullFailed = true;
-          } else {
-            persistenceControllerRef.current.setCategoryPersistenceFailure(false);
-            extraIncomeCategoriesRef.current = remoteExtraCategories;
-            setExtraIncomeCategories(remoteExtraCategories);
-          }
+        if (syncOutcome.nextIsCloudSyncReady !== isCloudSyncReadyRef.current) {
+          isCloudSyncReadyRef.current = syncOutcome.nextIsCloudSyncReady;
+          setIsCloudSyncReady(syncOutcome.nextIsCloudSyncReady);
         }
-      } else if (remoteExtraCategories === null && currentExtraLocal && currentExtraLocal.length > 0) {
-        try {
-          await saveExtraIncomeCategoriesToFirestore(user.uid, currentExtraLocal);
-        } catch (extraCatErr) {
-          console.warn('[Sync] Advertencia al inicializar categorías de ingresos extras remotas:', extraCatErr);
-          enqueuePendingExtraIncomeCategories(user.uid, currentExtraLocal);
-          catUploadError = true;
+
+        if (!remotePullFailed) {
+          lastAuthoritativeServerSyncAtRef.current = Date.now();
+        }
+        setSyncStatus(syncOutcome.nextSyncStatus);
+      } catch (err) {
+        console.error('Error durante sincronización con Google:', err);
+        setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
+      } finally {
+        if (showManualSpinner) {
+          setIsSyncingManual(false);
         }
       }
+    })();
 
-      // 5. Procesar cualquier operación restante en cola (categorías pendientes, preferencias o reintentos)
-      const queueRes = await processPendingSyncQueue(user.uid);
-
-      // 6. Determinar estado de sincronización y desbloquear isCloudSyncReady si todas las operaciones tuvieron éxito
-      const syncOutcome = finalizeManualSyncStatus({
-        controller: persistenceControllerRef.current,
-        userId: user.uid,
-        currentSnapshot: {
-          month: monthRef.current,
-          year: yearRef.current,
-          currency: currencyRef.current,
-          monthsData: latestMonthsDataRef.current,
-        },
-        hasUploadErrors: hasErrors,
-        catUploadError,
-        remotePullFailed,
-        remainingQueueCount: queueRes.remainingCount,
-        isOnline,
-        isOfflineSession: effectiveOfflineSession,
-        hasPendingSyncFn: hasPendingSync,
-        unresolvedConflictCount: Object.keys(unresolvedConflictsRef.current).length,
-        currentCloudSyncReady: isCloudSyncReadyRef.current,
-      });
-
-      if (syncOutcome.nextIsCloudSyncReady !== isCloudSyncReadyRef.current) {
-        isCloudSyncReadyRef.current = syncOutcome.nextIsCloudSyncReady;
-        setIsCloudSyncReady(syncOutcome.nextIsCloudSyncReady);
-      }
-
-      setSyncStatus(syncOutcome.nextSyncStatus);
-    } catch (err) {
-      console.error('Error durante sincronización manual con Google:', err);
-      setSyncStatus('error');
+    pullSyncInFlightRef.current = executePullSync;
+    try {
+      await executePullSync;
     } finally {
-      setIsSyncingManual(false);
+      if (pullSyncInFlightRef.current === executePullSync) {
+        pullSyncInFlightRef.current = null;
+      }
     }
-  }, [user, isOnline, isOfflineSession, isFirebaseAuthActive, isGuestMode, verifySessionStatus]);
+  }, [user, isGuestMode, verifySessionStatus]);
+
+  const performPullFirstSyncRef = useRef(performPullFirstSync);
+  performPullFirstSyncRef.current = performPullFirstSync;
+
+  const handleManualSync = useCallback(async () => {
+    await performPullFirstSync({ showManualSpinner: true });
+  }, [performPullFirstSync]);
 
   // Sincronización con Google Firestore y cola de reintento:
   // Si la sincronización con Google falla o la conexión se interrumpe, se guarda
-  // inmediatamente en cola local y se reintenta sincronizar automáticamente en segundo plano.
+  // inmediatamente en cola local y se reintenta sincronizar automáticamente usando pull-first.
   useEffect(() => {
     if (!user || isGuestMode || auth.currentUser?.uid !== user.uid) return;
 
     if (!isFirebaseAuthActive || isOfflineSession || !isCloudSyncReady) {
-      if (isOnline && !isFirebaseAuthActive && hasPendingSync(user.uid)) {
+      if (isOnline && !isFirebaseAuthActive) {
         void verifySessionStatus();
       }
       return;
@@ -1349,20 +1597,10 @@ function MainApp() {
           );
         }
 
-        if (hasPendingSync(user.uid)) {
-          setSyncStatus('syncing');
-          const res = await processPendingSyncQueue(user.uid);
-          if (res.remainingCount === 0) {
-            setSyncStatus(canDeclareSyncedHelper() ? 'synced' : 'error');
-          } else {
-            setSyncStatus(navigator.onLine ? 'error' : 'offline');
-          }
-        } else {
-          if (!canDeclareSyncedHelper()) {
-            setSyncStatus('error');
-          } else if (syncStatusRef.current === 'error') {
-            setSyncStatus('synced');
-          }
+        if (hasPendingSync(user.uid) || syncStatusRef.current === 'error' || syncStatusRef.current === 'offline') {
+          await performPullFirstSyncRef.current({ showManualSpinner: false });
+        } else if (!canDeclareSyncedHelperRef.current()) {
+          setSyncStatus('error');
         }
       } catch (err) {
         console.warn('Reintento de sincronización con Google falló, se reintentará en 5 segundos:', err);
@@ -1372,33 +1610,41 @@ function MainApp() {
       }
     };
 
-    if (isOnline) {
-      flushQueue();
+    if (isOnline && (hasPendingSync(user.uid) || syncStatusRef.current === 'error')) {
+      void flushQueue();
     }
 
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && (typeof navigator === 'undefined' || navigator.onLine)) {
-        flushQueue();
-      }
-    };
-    const handleWindowFocus = () => {
-      if (typeof navigator === 'undefined' || navigator.onLine) {
-        flushQueue();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleWindowFocus);
-
     const interval = setInterval(() => {
-      const isFailedOrPending = hasPendingSync(user.uid) || syncStatusRef.current === 'error' || syncStatusRef.current === 'offline';
+      const isFailedOrPending =
+        hasPendingSync(user.uid) ||
+        syncStatusRef.current === 'error' ||
+        syncStatusRef.current === 'offline';
       if (isFailedOrPending) {
-        flushQueue();
+        void flushQueue();
+        return;
+      }
+
+      if (
+        (typeof document === 'undefined' || document.visibilityState === 'visible') &&
+        shouldPullRemoteOnResume({
+          hasUser: Boolean(user),
+          isGuestMode,
+          isOnline: isOnlineRef.current,
+          isOfflineSession: isOfflineSessionRef.current,
+          isFirebaseAuthActive: isFirebaseAuthActiveRef.current,
+          isCloudSyncReady: isCloudSyncReadyRef.current,
+          hasPendingQueue: false,
+          syncStatus: syncStatusRef.current,
+          lastServerSyncAt: lastAuthoritativeServerSyncAtRef.current,
+          now: Date.now(),
+          minIntervalMs: 300_000,
+        })
+      ) {
+        void performPullFirstSyncRef.current({ showManualSpinner: false });
       }
     }, 5000);
 
     return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleWindowFocus);
       clearInterval(interval);
     };
   }, [isOnline, user?.uid, isGuestMode, isOfflineSession, isCloudSyncReady, isFirebaseAuthActive, verifySessionStatus]);
@@ -1508,7 +1754,7 @@ function MainApp() {
     }
 
     // Enqueue and persist to Firestore with opId tracking
-    if (user) {
+    if (user && !isGuestMode) {
       const [parsedTargetYStr, parsedTargetMStr] = targetMonthKey.split('-');
       const derivedTargetY = parseInt(parsedTargetYStr, 10);
       const derivedTargetM = parseInt(parsedTargetMStr, 10) - 1;
@@ -1516,10 +1762,14 @@ function MainApp() {
       const tMonth = !isNaN(derivedTargetM) ? derivedTargetM : (options?.targetMonth ?? monthRef.current);
       const opId = generateOpId();
 
-      const enqueuedOpId = enqueuePendingMonth(user.uid, targetMonthKey, tYear, tMonth, updatedTarget, opId);
+      const enqueuedOpId = enqueuePendingMonth(user.uid, targetMonthKey, tYear, tMonth, updatedTarget, opId, {
+        baseData: currentTarget,
+      });
       if (!enqueuedOpId) {
         console.warn(`Failed to persist pending sync queue for ${targetMonthKey}`);
         setSyncStatus('error');
+      } else {
+        setPendingQueueTick(t => t + 1);
       }
 
       if (options?.alsoUpdateKey && updatedAlso) {
@@ -1529,15 +1779,26 @@ function MainApp() {
         const aYear = !isNaN(derivedAlsoY) ? derivedAlsoY : (options.alsoYear ?? yearRef.current);
         const aMonth = !isNaN(derivedAlsoM) ? derivedAlsoM : (options.alsoMonth ?? monthRef.current);
         const alsoOpId = generateOpId();
-        const alsoEnqueued = enqueuePendingMonth(user.uid, options.alsoUpdateKey, aYear, aMonth, updatedAlso, alsoOpId);
+        const currentAlso = prevMap[options.alsoUpdateKey] || createFreshMonthData();
+        const alsoEnqueued = enqueuePendingMonth(user.uid, options.alsoUpdateKey, aYear, aMonth, updatedAlso, alsoOpId, {
+          baseData: currentAlso,
+        });
         if (!alsoEnqueued) {
           console.warn(`Failed to persist pending sync queue for ${options.alsoUpdateKey}`);
           setSyncStatus('error');
+        } else {
+          setPendingQueueTick(t => t + 1);
         }
 
         if (isCloudSyncReady && isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
           saveMonthToFirestoreSerialized(user.uid, options.alsoUpdateKey, aYear, aMonth, updatedAlso)
-            .then(() => removePendingMonthFromQueue(user.uid, options.alsoUpdateKey!, alsoOpId))
+            .then(() => {
+              const removed = removePendingMonthFromQueue(user.uid, options.alsoUpdateKey!, alsoOpId);
+              if (removed) {
+                dirtyFinancialMonthKeysRef.current.delete(options.alsoUpdateKey!);
+              }
+              setPendingQueueTick(t => t + 1);
+            })
             .catch(() => {});
         }
       }
@@ -1546,12 +1807,16 @@ function MainApp() {
         setSyncStatus('syncing');
         saveMonthToFirestoreSerialized(user.uid, targetMonthKey, tYear, tMonth, updatedTarget)
           .then(() => {
-            removePendingMonthFromQueue(user.uid, targetMonthKey, opId);
+            const removed = removePendingMonthFromQueue(user.uid, targetMonthKey, opId);
+            if (removed) {
+              dirtyFinancialMonthKeysRef.current.delete(targetMonthKey);
+            }
+            setPendingQueueTick(t => t + 1);
             setSyncStatus(canDeclareSyncedHelperRef.current() ? 'synced' : 'error');
           })
           .catch(err => {
             console.warn(`Sync to Google interrupted for ${targetMonthKey}, queued:`, err);
-            setSyncStatus(isOnline ? 'error' : 'offline');
+            setSyncStatus(isOnlineRef.current ? 'error' : 'offline');
           });
       } else {
         setSyncStatus(!isOnline || isOfflineSession ? 'offline' : 'idle');
@@ -1631,6 +1896,9 @@ function MainApp() {
         return;
       }
 
+      persistTombstones(user.uid);
+      setPendingQueueTick(t => t + 1);
+
       // Actualizar estado de React y referencias solo tras confirmar persistencia local
       latestMonthsDataRef.current = nextMap;
       setMonthsData(nextMap);
@@ -1669,7 +1937,10 @@ function MainApp() {
         isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid;
 
       const opId = generateOpId();
-      const enqueuedOpId = enqueuePendingMonth(user.uid, monthKey, y, m, localMonth, opId);
+      const enqueuedOpId = enqueuePendingMonth(user.uid, monthKey, y, m, localMonth, opId, {
+        baseData: conflict?.remote,
+        replaceBaseData: true,
+      });
 
       if (!enqueuedOpId) {
         if (!canSyncNow) {
@@ -1695,6 +1966,7 @@ function MainApp() {
         delete remaining[monthKey];
         unresolvedConflictsRef.current = remaining;
         setActiveConflicts(remaining);
+        setPendingQueueTick(t => t + 1);
         setSyncStatus(canDeclareSyncedHelperRef.current() ? 'synced' : 'error');
         return;
       }
@@ -1711,12 +1983,14 @@ function MainApp() {
       delete remaining[monthKey];
       unresolvedConflictsRef.current = remaining;
       setActiveConflicts(remaining);
+      setPendingQueueTick(t => t + 1);
 
       if (canSyncNow) {
         setSyncStatus('syncing');
         try {
           await saveMonthToFirestoreSerialized(user.uid, monthKey, y, m, localMonth);
           removePendingMonthFromQueue(user.uid, monthKey, enqueuedOpId);
+          setPendingQueueTick(t => t + 1);
           setSyncStatus(canDeclareSyncedHelperRef.current() ? 'synced' : 'error');
         } catch {
           setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
@@ -1950,11 +2224,54 @@ function MainApp() {
 
   const colorSyncDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingColorSyncMonthKeysRef = useRef<Set<string>>(new Set());
+  const pendingColorBaseMonthsRef = useRef<Record<string, MonthData>>({});
   const pendingColorGlobalCatsRef = useRef<CategoryInfo[] | null>(null);
 
+  const flushPendingColorChangesToQueue = useCallback(
+    (overrideUid?: string, options?: { skipStateUpdate?: boolean }) => {
+      const targetUid = overrideUid ?? (isGuestMode ? undefined : user?.uid);
+      if (colorSyncDebounceTimerRef.current) {
+        clearTimeout(colorSyncDebounceTimerRef.current);
+        colorSyncDebounceTimerRef.current = null;
+      }
+      if (!targetUid) {
+        pendingColorGlobalCatsRef.current = null;
+        pendingColorSyncMonthKeysRef.current.clear();
+        pendingColorBaseMonthsRef.current = {};
+        return;
+      }
+
+      let didEnqueue = false;
+      if (pendingColorGlobalCatsRef.current) {
+        enqueuePendingCategories(targetUid, pendingColorGlobalCatsRef.current);
+        pendingColorGlobalCatsRef.current = null;
+        didEnqueue = true;
+      }
+      if (pendingColorSyncMonthKeysRef.current.size > 0) {
+        const snapshot = latestMonthsDataRef.current;
+        pendingColorSyncMonthKeysRef.current.forEach(mKey => {
+          const updatedMonth = snapshot[mKey];
+          const parsed = parseMonthKeyParts(mKey);
+          if (!updatedMonth || !parsed) return;
+          enqueuePendingMonth(targetUid, mKey, parsed.year, parsed.month, updatedMonth, generateOpId(), {
+            baseData: pendingColorBaseMonthsRef.current[mKey],
+          });
+          didEnqueue = true;
+        });
+        pendingColorSyncMonthKeysRef.current.clear();
+        pendingColorBaseMonthsRef.current = {};
+      }
+      if (didEnqueue && !options?.skipStateUpdate) {
+        setPendingQueueTick(t => t + 1);
+      }
+    },
+    [user?.uid, isGuestMode]
+  );
+  flushPendingColorChangesToQueueRef.current = flushPendingColorChangesToQueue;
+
   const syncModifiedMonthsToFirestore = useCallback(
-    (monthKeys: string[], monthsSnapshot: Record<string, MonthData>) => {
-      if (!user || monthKeys.length === 0) return;
+    (monthKeys: string[], monthsSnapshot: Record<string, MonthData>, baseMonths?: Record<string, MonthData>) => {
+      if (!user || isGuestMode || monthKeys.length === 0) return;
 
       const canSyncOnline =
         isCloudSyncReadyRef.current &&
@@ -1964,6 +2281,7 @@ function MainApp() {
         auth.currentUser?.uid === user.uid;
 
       const uniqueKeys = Array.from(new Set(monthKeys));
+      let didEnqueueAny = false;
       uniqueKeys.forEach(mKey => {
         const updatedMonth = monthsSnapshot[mKey];
         const parsed = parseMonthKeyParts(mKey);
@@ -1971,12 +2289,18 @@ function MainApp() {
 
         dirtyFinancialMonthKeysRef.current.add(mKey);
         const opId = generateOpId();
-        enqueuePendingMonth(user.uid, mKey, parsed.year, parsed.month, updatedMonth, opId);
+        const enqueuedOpId = enqueuePendingMonth(user.uid, mKey, parsed.year, parsed.month, updatedMonth, opId, {
+          baseData: baseMonths?.[mKey],
+        });
+        if (enqueuedOpId) {
+          didEnqueueAny = true;
+        }
 
         if (canSyncOnline) {
           saveMonthToFirestoreSerialized(user.uid, mKey, parsed.year, parsed.month, updatedMonth)
             .then(() => {
               removePendingMonthFromQueue(user.uid, mKey, opId);
+              setPendingQueueTick(t => t + 1);
               if (canDeclareSyncedHelperRef.current()) {
                 setSyncStatus('synced');
               }
@@ -1986,39 +2310,24 @@ function MainApp() {
             });
         }
       });
+
+      if (didEnqueueAny) {
+        setPendingQueueTick(t => t + 1);
+        if (!canSyncOnline && (!isOnlineRef.current || isOfflineSessionRef.current)) {
+          setSyncStatus('offline');
+        }
+      }
     },
-    [user?.uid]
+    [user?.uid, isGuestMode]
   );
 
   // Flush any debounced category color changes to pending queue on unmount or identity change
   useEffect(() => {
-    const targetUid = user?.uid;
+    const targetUid = isGuestMode ? undefined : user?.uid;
     return () => {
-      if (colorSyncDebounceTimerRef.current) {
-        clearTimeout(colorSyncDebounceTimerRef.current);
-        colorSyncDebounceTimerRef.current = null;
-      }
-      if (targetUid) {
-        if (pendingColorGlobalCatsRef.current) {
-          enqueuePendingCategories(targetUid, pendingColorGlobalCatsRef.current);
-          pendingColorGlobalCatsRef.current = null;
-        }
-        if (pendingColorSyncMonthKeysRef.current.size > 0) {
-          const snapshot = latestMonthsDataRef.current;
-          pendingColorSyncMonthKeysRef.current.forEach(mKey => {
-            const updatedMonth = snapshot[mKey];
-            const parsed = parseMonthKeyParts(mKey);
-            if (!updatedMonth || !parsed) return;
-            enqueuePendingMonth(targetUid, mKey, parsed.year, parsed.month, updatedMonth, generateOpId());
-          });
-          pendingColorSyncMonthKeysRef.current.clear();
-        }
-      } else {
-        pendingColorGlobalCatsRef.current = null;
-        pendingColorSyncMonthKeysRef.current.clear();
-      }
+      flushPendingColorChangesToQueue(targetUid, { skipStateUpdate: true });
     };
-  }, [user?.uid, isGuestMode]);
+  }, [user?.uid, isGuestMode, flushPendingColorChangesToQueue]);
 
   const handleAddCategory = (category: CategoryInfo) => {
     const currentGlobal = loadGlobalCategories(user?.uid, isGuestMode);
@@ -2046,18 +2355,23 @@ function MainApp() {
 
     const updatedList = [...currentGlobal, { ...category }];
     saveGlobalCategories(updatedList, user?.uid, isGuestMode);
-    if (user) {
+    if (user && !isGuestMode) {
       if (isCloudSyncReady && isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
         saveGlobalCategoriesToFirestore(user.uid, updatedList).catch(() => {
           enqueuePendingCategories(user.uid, updatedList);
+          setPendingQueueTick(t => t + 1);
           setSyncStatus(isOnline ? 'error' : 'offline');
         });
       } else {
         enqueuePendingCategories(user.uid, updatedList);
+        setPendingQueueTick(t => t + 1);
+        if (!isOnline || isOfflineSession) {
+          setSyncStatus('offline');
+        }
       }
 
       const changedMonthKeys = collectChangedMonthKeys(prevMap, nextMap);
-      syncModifiedMonthsToFirestore(changedMonthKeys, nextMap);
+      syncModifiedMonthsToFirestore(changedMonthKeys, nextMap, prevMap);
     }
   };
 
@@ -2094,13 +2408,19 @@ function MainApp() {
       ? currentGlobal.map(c => c.id === id ? { ...c, color } : c)
       : [...currentGlobal, { ...(activeMonthData.categories.find(c => c.id === id) || { id, label: id, color, isCustom: true }), color }];
     saveGlobalCategories(updatedGlobal, user?.uid, isGuestMode);
-    if (user) {
+    if (user && !isGuestMode) {
       const changedMonthKeys = collectChangedMonthKeys(prevMap, nextMap);
       changedMonthKeys.forEach(k => {
         dirtyFinancialMonthKeysRef.current.add(k);
         pendingColorSyncMonthKeysRef.current.add(k);
+        if (!pendingColorBaseMonthsRef.current[k] && prevMap[k]) {
+          pendingColorBaseMonthsRef.current[k] = prevMap[k];
+        }
       });
       pendingColorGlobalCatsRef.current = updatedGlobal;
+      if (!isOnlineRef.current || isOfflineSessionRef.current) {
+        setSyncStatus('offline');
+      }
 
       if (colorSyncDebounceTimerRef.current) {
         clearTimeout(colorSyncDebounceTimerRef.current);
@@ -2112,6 +2432,8 @@ function MainApp() {
         pendingColorGlobalCatsRef.current = null;
         const monthKeysToSync = Array.from(pendingColorSyncMonthKeysRef.current);
         pendingColorSyncMonthKeysRef.current.clear();
+        const baseMonthsToSync = { ...pendingColorBaseMonthsRef.current };
+        pendingColorBaseMonthsRef.current = {};
 
         if (globalToSync) {
           const canSyncGlobalOnline =
@@ -2123,15 +2445,20 @@ function MainApp() {
           if (canSyncGlobalOnline) {
             saveGlobalCategoriesToFirestore(user.uid, globalToSync).catch(() => {
               enqueuePendingCategories(user.uid, globalToSync);
+              setPendingQueueTick(t => t + 1);
               setSyncStatus(isOnlineRef.current ? 'error' : 'offline');
             });
           } else {
             enqueuePendingCategories(user.uid, globalToSync);
+            setPendingQueueTick(t => t + 1);
+            if (!isOnlineRef.current || isOfflineSessionRef.current) {
+              setSyncStatus('offline');
+            }
           }
         }
 
         if (monthKeysToSync.length > 0) {
-          syncModifiedMonthsToFirestore(monthKeysToSync, latestMonthsDataRef.current);
+          syncModifiedMonthsToFirestore(monthKeysToSync, latestMonthsDataRef.current, baseMonthsToSync);
         }
       }, 800);
     }
@@ -2170,18 +2497,23 @@ function MainApp() {
       ? currentGlobal.map(c => c.id === id ? { ...c, label, isCustom: true } : c)
       : [...currentGlobal, { ...(activeMonthData.categories.find(c => c.id === id) || { id, label, color: '#6366f1' }), label, isCustom: true }];
     saveGlobalCategories(updatedGlobal, user?.uid, isGuestMode);
-    if (user) {
+    if (user && !isGuestMode) {
       if (isCloudSyncReady && isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
         saveGlobalCategoriesToFirestore(user.uid, updatedGlobal).catch(() => {
           enqueuePendingCategories(user.uid, updatedGlobal);
+          setPendingQueueTick(t => t + 1);
           setSyncStatus(isOnline ? 'error' : 'offline');
         });
       } else {
         enqueuePendingCategories(user.uid, updatedGlobal);
+        setPendingQueueTick(t => t + 1);
+        if (!isOnline || isOfflineSession) {
+          setSyncStatus('offline');
+        }
       }
 
       const changedMonthKeys = collectChangedMonthKeys(prevMap, nextMap);
-      syncModifiedMonthsToFirestore(changedMonthKeys, nextMap);
+      syncModifiedMonthsToFirestore(changedMonthKeys, nextMap, prevMap);
     }
   };
 
@@ -2222,19 +2554,24 @@ function MainApp() {
     commitBudgetSnapshot(nextMap, targetVersion);
 
     saveGlobalCategories(remaining, user?.uid, isGuestMode);
-    if (user) {
+    if (user && !isGuestMode) {
       const canSyncOnline = isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid;
       if (isCloudSyncReady && canSyncOnline) {
         saveGlobalCategoriesToFirestore(user.uid, remaining).catch(() => {
           enqueuePendingCategories(user.uid, remaining);
+          setPendingQueueTick(t => t + 1);
           setSyncStatus(isOnline ? 'error' : 'offline');
         });
       } else {
         enqueuePendingCategories(user.uid, remaining);
+        setPendingQueueTick(t => t + 1);
+        if (!isOnline || isOfflineSession) {
+          setSyncStatus('offline');
+        }
       }
 
       const changedMonthKeys = collectChangedMonthKeys(prevMap, nextMap);
-      syncModifiedMonthsToFirestore(changedMonthKeys, nextMap);
+      syncModifiedMonthsToFirestore(changedMonthKeys, nextMap, prevMap);
     }
   };
 
@@ -2243,14 +2580,19 @@ function MainApp() {
     extraIncomeCategoriesRef.current = updatedList;
     setExtraIncomeCategories(updatedList);
     saveExtraIncomeCategories(updatedList, scopedUid, isGuestMode);
-    if (user) {
+    if (user && !isGuestMode) {
       if (isCloudSyncReady && isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid) {
         saveExtraIncomeCategoriesToFirestore(user.uid, updatedList).catch(() => {
           enqueuePendingExtraIncomeCategories(user.uid, updatedList);
+          setPendingQueueTick(t => t + 1);
           setSyncStatus(isOnline ? 'error' : 'offline');
         });
       } else {
         enqueuePendingExtraIncomeCategories(user.uid, updatedList);
+        setPendingQueueTick(t => t + 1);
+        if (!isOnline || isOfflineSession) {
+          setSyncStatus('offline');
+        }
       }
     }
   };
@@ -2309,7 +2651,7 @@ function MainApp() {
       setMonthsData(nextMap);
       commitBudgetSnapshot(nextMap, targetVersion);
 
-      if (user) {
+      if (user && !isGuestMode) {
         const canSyncOnline = isOnline && !isOfflineSession && isFirebaseAuthActive && auth.currentUser?.uid === user.uid;
         modifiedMonthKeys.forEach(mKey => {
           const updatedMonth = nextMap[mKey];
@@ -2320,13 +2662,24 @@ function MainApp() {
           if (isNaN(mYear) || isNaN(mIdx)) return;
           dirtyFinancialMonthKeysRef.current.add(mKey);
           const opId = generateOpId();
-          enqueuePendingMonth(user.uid, mKey, mYear, mIdx, updatedMonth, opId);
+          enqueuePendingMonth(user.uid, mKey, mYear, mIdx, updatedMonth, opId, {
+            baseData: prevMap[mKey],
+          });
           if (isCloudSyncReady && canSyncOnline) {
             saveMonthToFirestoreSerialized(user.uid, mKey, mYear, mIdx, updatedMonth)
-              .then(() => removePendingMonthFromQueue(user.uid, mKey, opId))
-              .catch(() => {});
+              .then(() => {
+                removePendingMonthFromQueue(user.uid, mKey, opId);
+                setPendingQueueTick(t => t + 1);
+              })
+              .catch(() => {
+                setSyncStatus(isOnlineRef.current ? 'error' : 'offline');
+              });
           }
         });
+        setPendingQueueTick(t => t + 1);
+        if (!canSyncOnline && (!isOnline || isOfflineSession)) {
+          setSyncStatus('offline');
+        }
       }
     }
 
@@ -2344,6 +2697,7 @@ function MainApp() {
     deletedFixedIdsRef.current.delete(`${currentKey}::${newExpense.id}`);
     deletedFixedIdsRef.current.delete(newExpense.id);
     modifiedFixedIdsRef.current.delete(newExpense.id);
+    persistTombstones();
 
     mutateMonthData(currentKey, currentMonth => {
       const prevFixed = currentMonth.fixedExpenses || [];
@@ -2375,6 +2729,7 @@ function MainApp() {
     deletedFixedIdsRef.current.set(`${currentKey}::${id}`, Date.now());
     pendingFixedIdsRef.current.delete(id);
     modifiedFixedIdsRef.current.delete(id);
+    persistTombstones();
 
     mutateMonthData(currentKey, currentMonth => {
       const prevFixed = currentMonth.fixedExpenses || [];
@@ -2416,6 +2771,7 @@ function MainApp() {
     modifiedFixedIdsRef.current.set(id, Date.now());
     deletedFixedIdsRef.current.delete(`${keyToUpdate}::${id}`);
     deletedFixedIdsRef.current.delete(id);
+    persistTombstones();
 
     const [tYearStr, tMonthStr] = keyToUpdate.split('-');
     const parsedTY = parseInt(tYearStr, 10);
@@ -2437,6 +2793,7 @@ function MainApp() {
     modifiedFixedIdsRef.current.set(id, Date.now());
     deletedFixedIdsRef.current.delete(`${currentKey}::${id}`);
     deletedFixedIdsRef.current.delete(id);
+    persistTombstones();
 
     const sanitizedFields: Partial<FixedExpense> = { ...updatedFields };
     if (sanitizedFields.amount !== undefined) {
@@ -2487,6 +2844,7 @@ function MainApp() {
     pendingExpenseIdsRef.current.add(newExpense.id);
     deletedExpenseIdsRef.current.delete(`${targetKey}::${newExpense.id}`);
     deletedExpenseIdsRef.current.delete(newExpense.id);
+    persistTombstones();
 
     mutateMonthData(
       targetKey,
@@ -2501,6 +2859,7 @@ function MainApp() {
   const handleDeleteVariableExpense = (id: string) => {
     deletedExpenseIdsRef.current.set(`${currentKey}::${id}`, Date.now());
     pendingExpenseIdsRef.current.delete(id);
+    persistTombstones();
 
     mutateMonthData(currentKey, currentMonth => ({
       ...currentMonth,
@@ -2530,6 +2889,7 @@ function MainApp() {
         deletedExpenseIdsRef.current.set(`${currentKey}::${id}`, Date.now());
         deletedExpenseIdsRef.current.delete(`${targetKey}::${id}`);
         deletedExpenseIdsRef.current.delete(id);
+        persistTombstones();
         const updatedItem: VariableExpense = { ...existing, ...sanitizedFields, date: normalizedDate };
         mutateMonthData(
           currentKey,
@@ -2553,6 +2913,7 @@ function MainApp() {
 
     deletedExpenseIdsRef.current.delete(`${currentKey}::${id}`);
     deletedExpenseIdsRef.current.delete(id);
+    persistTombstones();
 
     mutateMonthData(currentKey, currentMonth => ({
       ...currentMonth,
@@ -2592,6 +2953,7 @@ function MainApp() {
     pendingExtraIncomeIdsRef.current.add(newExtraIncome.id);
     deletedExtraIncomeIdsRef.current.delete(`${targetKey}::${newExtraIncome.id}`);
     deletedExtraIncomeIdsRef.current.delete(newExtraIncome.id);
+    persistTombstones();
 
     mutateMonthData(
       targetKey,
@@ -2629,6 +2991,7 @@ function MainApp() {
   const handleDeleteExtraIncome = (id: string) => {
     deletedExtraIncomeIdsRef.current.set(`${currentKey}::${id}`, Date.now());
     pendingExtraIncomeIdsRef.current.delete(id);
+    persistTombstones();
 
     mutateMonthData(currentKey, currentMonth => {
       const existing = (currentMonth.extraIncomes || []).find(ei => ei.id === id);
@@ -2698,6 +3061,7 @@ function MainApp() {
         deletedExtraIncomeIdsRef.current.set(`${currentKey}::${id}`, Date.now());
         deletedExtraIncomeIdsRef.current.delete(`${targetKey}::${id}`);
         deletedExtraIncomeIdsRef.current.delete(id);
+        persistTombstones();
         const updatedItem: ExtraIncome = { ...existing, ...sanitizedFields, date: normalizedDate };
         const nextImpactTarget: ExtraIncomeImpactTarget =
           updatedItem.impactTarget === 'income' ? 'income' : 'jar';
@@ -2777,6 +3141,7 @@ function MainApp() {
 
     deletedExtraIncomeIdsRef.current.delete(`${currentKey}::${id}`);
     deletedExtraIncomeIdsRef.current.delete(id);
+    persistTombstones();
 
     mutateMonthData(currentKey, currentMonth => {
       const currList = currentMonth.extraIncomes || [];
@@ -2953,6 +3318,7 @@ function MainApp() {
       } else {
         updateActiveMonth(applyCopyUpdater);
       }
+      persistTombstones();
       setConfirmDialog(null);
       return;
     }
@@ -2981,6 +3347,7 @@ function MainApp() {
         pendingExtraIncomeIdsRef.current.delete(ei.id);
         pendingExtraIncomeIdsRef.current.delete(key);
       }
+      persistTombstones();
 
       const log = currentSnapshot.lastJarAdjustmentLog;
       if (log?.transferredToNextMonth && log.nextMonthKey) {
@@ -3017,6 +3384,11 @@ function MainApp() {
 
     setConfirmDialog(null);
   };
+
+  const pendingSyncCount = useMemo(() => {
+    if (!user || isGuestMode) return 0;
+    return getPendingSyncQueue(user.uid).length;
+  }, [user?.uid, isGuestMode, monthsData, extraIncomeCategories, currency, language, syncStatus, isOnline, pendingQueueTick]);
 
   if (isWaitingInitialOnlineSync) {
     return (
@@ -3071,6 +3443,7 @@ function MainApp() {
           language={language}
           onLanguageChange={handleLanguageChange}
           syncStatus={syncStatus}
+          pendingSyncCount={pendingSyncCount}
           unresolvedConflictCount={Object.keys(activeConflicts).length}
           nextMonthExpenses={nextMonthExpenses}
           nextMonthYear={nextYear}

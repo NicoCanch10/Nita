@@ -30,6 +30,7 @@ import {
 } from '../lib/syncSessionGate';
 import { loadSelectedLanguage } from '../utils/languages';
 import { getAuthMessages } from '../utils/authMessages';
+import { shouldForceTokenRefreshOnResume } from '../utils/syncLifecycle';
 
 export const NITA_AUTH_CHOICE_KEY = 'nita_auth_choice';
 export const NITA_CACHED_USER_KEY = 'nita_cached_user';
@@ -138,6 +139,7 @@ export type AuthSessionErrorCategory =
 
 export interface AuthTokenResultLike {
   claims?: Record<string, unknown> | null;
+  expirationTime?: string | null;
 }
 
 export interface AuthUserLike {
@@ -168,6 +170,7 @@ export interface AuthSessionEvaluationResult {
   isOfflineSession: boolean;
   shouldPersistMetadata: boolean;
   shouldClearSession: boolean;
+  tokenExpiresAtMs?: number | null;
   errorMessage?: string;
 }
 
@@ -418,6 +421,12 @@ export async function evaluateAuthUserSession(
         };
       }
 
+      const parsedExp =
+        typeof tokenResult.expirationTime === 'string' && tokenResult.expirationTime
+          ? Date.parse(tokenResult.expirationTime)
+          : NaN;
+      const tokenExpiresAtMs = Number.isFinite(parsedExp) ? parsedExp : null;
+
       return {
         status: 'valid_online',
         category: 'valid_online',
@@ -427,6 +436,7 @@ export async function evaluateAuthUserSession(
         isOfflineSession: false,
         shouldPersistMetadata: true,
         shouldClearSession: false,
+        tokenExpiresAtMs,
       };
     } catch (err) {
       if (isSessionRevokedError(err)) {
@@ -546,14 +556,26 @@ async function ensureUserProfileDoc(userData: CachedUserData): Promise<void> {
   if (!auth.currentUser || auth.currentUser.uid !== userData.uid) return;
   try {
     const now = new Date().toISOString();
+    const safeEmail =
+      typeof userData.email === 'string' && userData.email.trim()
+        ? userData.email.trim().slice(0, 320)
+        : null;
+    const safeDisplayName =
+      typeof userData.displayName === 'string' && userData.displayName.trim()
+        ? userData.displayName.trim().slice(0, 250)
+        : null;
+    const safePhotoURL =
+      typeof userData.photoURL === 'string' && userData.photoURL.trim()
+        ? userData.photoURL.trim().slice(0, 2048)
+        : null;
     const userRef = doc(db, 'users', userData.uid);
     await setDoc(
       userRef,
       {
         uid: userData.uid,
-        email: userData.email,
-        displayName: userData.displayName,
-        photoURL: userData.photoURL,
+        email: safeEmail,
+        displayName: safeDisplayName,
+        photoURL: safePhotoURL,
         updatedAt: now,
       },
       { merge: true }
@@ -586,12 +608,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const authEventSeqRef = useRef(0);
   const lastTokenRefreshCheckRef = useRef(0);
+  const tokenExpiresAtRef = useRef<number | null>(null);
   const lastDegradedRecoverableRef = useRef(false);
   const verifyInFlightRef = useRef<Promise<boolean> | null>(null);
   const recoveryAttemptRef = useRef(0);
 
   const clearActiveSessionState = useCallback(async (errorMessage?: string) => {
     clearSyncSessionValidationState();
+    tokenExpiresAtRef.current = null;
     try {
       localStorage.removeItem(NITA_AUTH_CHOICE_KEY);
       localStorage.removeItem(NITA_CACHED_USER_KEY);
@@ -653,6 +677,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (evaluation.status === 'valid_online' && evaluation.userData) {
         lastDegradedRecoverableRef.current = false;
         recoveryAttemptRef.current = 0;
+        if (evaluation.tokenExpiresAtMs !== undefined) {
+          tokenExpiresAtRef.current = evaluation.tokenExpiresAtMs ?? null;
+        }
         if (evaluation.shouldPersistMetadata) {
           saveActiveSession(evaluation.userData);
         }
@@ -732,12 +759,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     const handleVisibilityOrFocus = () => {
-      const cooldownMs = isFirebaseAuthActiveRef.current ? 15000 : 1500;
       if (
         (typeof document === 'undefined' || document.visibilityState === 'visible') &&
         (typeof navigator === 'undefined' || navigator.onLine) &&
         auth.currentUser &&
-        Date.now() - lastTokenRefreshCheckRef.current > cooldownMs
+        shouldForceTokenRefreshOnResume({
+          isFirebaseAuthActive: isFirebaseAuthActiveRef.current,
+          lastCheckAt: lastTokenRefreshCheckRef.current,
+          tokenExpiresAtMs: tokenExpiresAtRef.current,
+          now: Date.now(),
+        })
       ) {
         void verifySessionStatus();
       }
@@ -746,12 +777,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('pageshow', handleVisibilityOrFocus);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('pageshow', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
   }, [verifySessionStatus]);
@@ -771,18 +804,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const scheduleDelays = [3000, 8000, 15000, 30000];
-    const delay = scheduleDelays[Math.min(recoveryAttemptRef.current, scheduleDelays.length - 1)];
-    const timer = setTimeout(() => {
+
+    const scheduleNextRetry = () => {
       if (cancelled || !isOnlineRef.current || isFirebaseAuthActiveRef.current) return;
-      if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
-      recoveryAttemptRef.current += 1;
-      void verifySessionStatus();
-    }, delay);
+      if (!lastDegradedRecoverableRef.current || !auth.currentUser || auth.currentUser.uid !== user.uid) return;
+      const delay = scheduleDelays[Math.min(recoveryAttemptRef.current, scheduleDelays.length - 1)];
+      timer = setTimeout(async () => {
+        if (cancelled || !isOnlineRef.current || isFirebaseAuthActiveRef.current) return;
+        if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
+        recoveryAttemptRef.current += 1;
+        const ok = await verifySessionStatus();
+        if (!ok && !cancelled) {
+          scheduleNextRetry();
+        }
+      }, delay);
+    };
+
+    scheduleNextRetry();
 
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      if (timer) {
+        clearTimeout(timer);
+      }
     };
   }, [user?.uid, isOnline, isFirebaseAuthActive, isGuestMode, authChoice, verifySessionStatus]);
 
@@ -870,6 +916,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (evaluation.status === 'valid_online' && evaluation.userData) {
         lastDegradedRecoverableRef.current = false;
         recoveryAttemptRef.current = 0;
+        if (evaluation.tokenExpiresAtMs !== undefined) {
+          tokenExpiresAtRef.current = evaluation.tokenExpiresAtMs ?? null;
+        }
         if (evaluation.shouldPersistMetadata) {
           saveActiveSession(evaluation.userData);
         }
@@ -984,6 +1033,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const fbUser = await fbSignInWithGoogle();
       const tokenResult = await fbUser.getIdTokenResult(false).catch(() => null);
+      const parsedExp =
+        typeof tokenResult?.expirationTime === 'string' && tokenResult.expirationTime
+          ? Date.parse(tokenResult.expirationTime)
+          : NaN;
+      tokenExpiresAtRef.current = Number.isFinite(parsedExp) ? parsedExp : null;
       const claims = (tokenResult?.claims || {}) as Record<string, unknown>;
       const { userData } = serializeFirebaseUser(fbUser, claims, getActiveSession());
       saveActiveSession(userData);

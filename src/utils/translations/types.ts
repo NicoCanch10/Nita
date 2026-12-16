@@ -373,4 +373,9 @@ export interface Translations {
   pwaUpdateCheckedOk: string;
   pwaUpdatingProgress: string;
   pwaClearingCache: string;
+
+  // Offline Mode Indicator Banner
+  offlineBannerTitle: string;
+  offlineBannerDesc: string;
+  offlineBannerPending: string;
 }

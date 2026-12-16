@@ -35,13 +35,26 @@ if (typeof (globalThis as any).localStorage === 'undefined') {
   (globalThis as any).localStorage = new MockLocalStorage();
 }
 
-import { createFreshMonthData } from '../src/utils/storage';
+import {
+  createFreshMonthData,
+  enqueuePendingMonth,
+  getPendingSyncQueue,
+} from '../src/utils/storage';
+import {
+  AVAILABLE_LANGUAGES,
+  getTranslations,
+} from '../src/utils/languages';
 import { MonthData } from '../src/types/budget';
 import {
   mergeQueuedMonthWithRemote,
   reconcileManualSyncMonths,
   MonthConflictInfo,
 } from '../src/services/budgetSyncService';
+import {
+  shouldForceTokenRefreshOnResume,
+  shouldPullRemoteOnResume,
+  shouldFlushOnBackgroundHide,
+} from '../src/utils/syncLifecycle';
 
 describe('Cross-device Google account sync reconciliation fixes', () => {
   const monthKey = '2026-12';
@@ -213,4 +226,207 @@ describe('Cross-device Google account sync reconciliation fixes', () => {
     assert.ok(!appSrc.includes('persistenceControllerRef.current.getMutationVersion() > 1'), 'Navigation mutationVersion must not trigger false orphan conflicts');
     assert.ok(settingsSrc.includes('statusSyncErrorBadge') && settingsSrc.includes('pendingSyncCount'), 'SettingsMenu must reflect real sync errors and pending uploads');
   });
+
+  test('6. 1-hour wake-up pull & token lifecycle helpers protect mobile wake-ups and pull phone consumos on desktop resume', () => {
+    const baseTime = Date.UTC(2026, 11, 16, 10, 0, 0);
+    const tokenExpiresAt = baseTime + 60 * 60_000; // 1 hour token lifetime
+
+    // A. Mobile unlocks 20 seconds later while session is already active & token still valid -> skip aggressive refresh
+    assert.equal(
+      shouldForceTokenRefreshOnResume({
+        isFirebaseAuthActive: true,
+        lastCheckAt: baseTime,
+        tokenExpiresAtMs: tokenExpiresAt,
+        now: baseTime + 20_000,
+      }),
+      false
+    );
+
+    // B. Desktop wakes 1 hour later (past 55m window) -> proactively refresh expired 1h token
+    assert.equal(
+      shouldForceTokenRefreshOnResume({
+        isFirebaseAuthActive: true,
+        lastCheckAt: baseTime,
+        tokenExpiresAtMs: tokenExpiresAt,
+        now: baseTime + 60 * 60_000,
+      }),
+      true
+    );
+
+    // C. Degraded session always recovers promptly after 1.5s debounce
+    assert.equal(
+      shouldForceTokenRefreshOnResume({
+        isFirebaseAuthActive: false,
+        lastCheckAt: baseTime,
+        tokenExpiresAtMs: tokenExpiresAt,
+        now: baseTime + 2_000,
+      }),
+      true
+    );
+
+    // D. Desktop resumes 1 hour later with no outgoing queue -> must pull remote server consumos from Phone
+    assert.equal(
+      shouldPullRemoteOnResume({
+        hasUser: true,
+        isGuestMode: false,
+        isOnline: true,
+        isOfflineSession: false,
+        isFirebaseAuthActive: true,
+        isCloudSyncReady: true,
+        hasPendingQueue: false,
+        syncStatus: 'synced',
+        lastServerSyncAt: baseTime,
+        now: baseTime + 60 * 60_000,
+      }),
+      true
+    );
+
+    // E. Rapid tab switch within 5s when healthy & empty queue avoids unnecessary reads
+    assert.equal(
+      shouldPullRemoteOnResume({
+        hasUser: true,
+        isGuestMode: false,
+        isOnline: true,
+        isOfflineSession: false,
+        isFirebaseAuthActive: true,
+        isCloudSyncReady: true,
+        hasPendingQueue: false,
+        syncStatus: 'synced',
+        lastServerSyncAt: baseTime,
+        now: baseTime + 5_000,
+      }),
+      false
+    );
+
+    // F. Pending local queue always forces pull-first reconciliation even within 5s
+    assert.equal(
+      shouldPullRemoteOnResume({
+        hasUser: true,
+        isGuestMode: false,
+        isOnline: true,
+        isOfflineSession: false,
+        isFirebaseAuthActive: true,
+        isCloudSyncReady: true,
+        hasPendingQueue: true,
+        syncStatus: 'synced',
+        lastServerSyncAt: baseTime,
+        now: baseTime + 2_000,
+      }),
+      true
+    );
+
+    // G. Phone app backgrounded with pending consumption -> trigger immediate flush before freeze
+    assert.equal(
+      shouldFlushOnBackgroundHide({
+        visibilityState: 'hidden',
+        hasUser: true,
+        isGuestMode: false,
+        isOnline: true,
+        isOfflineSession: false,
+        isFirebaseAuthActive: true,
+        hasPendingQueue: true,
+      }),
+      true
+    );
+  });
+
+  test('7. App and AuthContext enforce unblocked receiver recovery, document visibilitychange/pageshow pull, and retry scheduling', () => {
+    const authSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/context/AuthContext.tsx'), 'utf-8');
+    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf-8');
+
+    assert.ok(!appSrc.includes('if (hasPendingSync(user.uid)) {\n            void verifySessionStatus();'), 'Receiving device must not require pending outgoing queue to recover auth');
+    assert.ok(!appSrc.includes('if (isOnline && !isFirebaseAuthActive && hasPendingSync(user.uid))'), 'Retry effect must recover degraded auth for receiving devices');
+    assert.ok(appSrc.includes("document.addEventListener('visibilitychange', handleVisibilityOrFocus)"), 'Visibility listener must bind on document');
+    assert.ok(appSrc.includes("window.addEventListener('pageshow', handleVisibilityOrFocus)"), 'Resume listener must include pageshow');
+    assert.ok(appSrc.includes("window.addEventListener('pagehide', handleVisibilityOrFocus)"), 'Hide listener must include pagehide for mobile flush');
+    assert.ok(appSrc.includes('performPullFirstSyncRef.current({ showManualSpinner: false })'), 'Resume and queue flush must use pull-first server reconciliation');
+    assert.ok(authSrc.includes('scheduleNextRetry'), 'AuthContext degraded recovery must reschedule retries on persistent transient failures');
+    assert.ok(authSrc.includes('shouldForceTokenRefreshOnResume'), 'AuthContext must gate resume token refresh safely');
+  });
+
+  test('8. 3-way offline/multi-device reconciliation preserves Phone offline expenses and Desktop concurrent savingsRate and income extraIncome', () => {
+    localStorage.clear();
+    const userId = 'multi_device_user_1';
+    const mKey = '2026-12';
+    const baseMonth = {
+      income: 100000,
+      savingsRate: 10,
+      extraDaysPosition: 'end' as const,
+      categories: [{ id: 'food', label: 'Comida', color: '#22c55e' }],
+      fixedExpenses: [],
+      variableExpenses: [],
+      extraIncomes: [],
+    };
+
+    // Phone offline performs 2 sequential edits; original baseData must be preserved
+    const phoneEdit1 = {
+      ...baseMonth,
+      variableExpenses: [
+        { id: 'v_phone_1', date: '2026-12-02', description: 'Café', amount: 3000, category: 'food' },
+      ],
+    };
+    const phoneEdit2 = {
+      ...phoneEdit1,
+      variableExpenses: [
+        ...phoneEdit1.variableExpenses,
+        { id: 'v_phone_2', date: '2026-12-03', description: 'Taxi', amount: 4500, category: 'food' },
+      ],
+    };
+
+    enqueuePendingMonth(userId, mKey, 2026, 11, phoneEdit1, 'op1', { baseData: baseMonth });
+    enqueuePendingMonth(userId, mKey, 2026, 11, phoneEdit2, 'op2', { baseData: phoneEdit1 });
+
+    const queuedItem = getPendingSyncQueue(userId).find(i => i.monthKey === mKey);
+    assert.ok(queuedItem?.baseData);
+    assert.strictEqual(queuedItem?.baseData?.variableExpenses.length, 0, 'Original pre-offline baseData must remain intact across consecutive edits');
+
+    // Meanwhile Desktop online changed savingsRate to 25% and added an income-targeted extraIncome (+15000)
+    const remoteDesktop = {
+      ...baseMonth,
+      income: 115000,
+      savingsRate: 25,
+      extraIncomes: [
+        {
+          id: 'ei_desktop_1',
+          date: '2026-12-04',
+          description: 'Bono',
+          amount: 15000,
+          category: 'extra_bonus',
+          impactTarget: 'income' as const,
+        },
+      ],
+    };
+
+    const reconciled = reconcileManualSyncMonths({
+      remoteMonths: { [mKey]: remoteDesktop },
+      localMonths: { [mKey]: phoneEdit2 },
+      queuedMonths: { [mKey]: phoneEdit2 },
+      queuedBaseMonths: { [mKey]: queuedItem!.baseData! },
+      activeConflicts: {},
+      pendingMonthKeys: new Set([mKey]),
+      pendingExpenseIds: new Set(['v_phone_1', 'v_phone_2']),
+    });
+
+    const merged = reconciled.mergedMonths[mKey];
+    assert.strictEqual(merged.variableExpenses.length, 2, 'Both offline phone consumptions are preserved');
+    assert.strictEqual(merged.extraIncomes?.length, 1, 'Online desktop extra income is preserved');
+    assert.strictEqual(merged.savingsRate, 25, 'Concurrent remote savingsRate change is preserved');
+    assert.strictEqual(merged.income, 115000, 'Income reflects desktop addition cleanly');
+    assert.ok(reconciled.monthsToUpload[mKey], 'Merged month is marked to replicate back to desktop');
+  });
+
+  test('9. Offline connectivity indicator is localized in all supported languages and wired in Header and App', () => {
+    for (const lang of AVAILABLE_LANGUAGES) {
+      const tr = getTranslations(lang.code);
+      assert.ok(tr.offlineBannerTitle.trim().length > 0, `Missing offlineBannerTitle for ${lang.code}`);
+      assert.ok(tr.offlineBannerDesc.trim().length > 0, `Missing offlineBannerDesc for ${lang.code}`);
+      assert.ok(tr.offlineBannerPending.includes('{count}'), `Missing {count} placeholder in offlineBannerPending for ${lang.code}`);
+    }
+
+    const headerSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/Header.tsx'), 'utf-8');
+    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf-8');
+    assert.ok(headerSrc.includes('data-testid="offline-status-banner"'), 'Header must expose offline-status-banner');
+    assert.ok(appSrc.includes('pendingSyncCount={pendingSyncCount}'), 'App must pass pendingSyncCount to Header');
+  });
 });
+

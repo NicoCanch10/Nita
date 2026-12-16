@@ -9,7 +9,8 @@ import { SettingsMenu } from './SettingsMenu';
 import { 
   ChevronLeft, 
   ChevronRight,
-  Cloud
+  Cloud,
+  WifiOff
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -43,6 +44,7 @@ interface HeaderProps {
   language?: string;
   onLanguageChange?: (code: string) => void;
   syncStatus?: 'idle' | 'syncing' | 'synced' | 'error' | 'offline' | 'unauthenticated';
+  pendingSyncCount?: number;
   unresolvedConflictCount?: number;
   nextMonthExpenses?: FixedExpense[];
   nextMonthYear?: number;
@@ -79,6 +81,7 @@ export const Header: React.FC<HeaderProps> = ({
   language,
   onLanguageChange,
   syncStatus = 'idle',
+  pendingSyncCount = 0,
   unresolvedConflictCount = 0,
   nextMonthExpenses,
   nextMonthYear,
@@ -86,7 +89,10 @@ export const Header: React.FC<HeaderProps> = ({
   onManualSync,
   isSyncingManual = false,
 }) => {
-  const { user, isGuestMode, exitGuestMode } = useAuth();
+  const { user, isGuestMode, exitGuestMode, isOnline, isOfflineSession } = useAuth();
+  const showOfflineBanner = Boolean(
+    !isGuestMode && user && (!isOnline || isOfflineSession || syncStatus === 'offline')
+  );
   const t = getTranslations(language || 'es');
   const monthNames = t.months || MONTH_NAMES_ES;
   const rawDisplayName = user?.displayName?.trim() || '';
@@ -146,6 +152,27 @@ export const Header: React.FC<HeaderProps> = ({
               <Cloud className="w-3.5 h-3.5 shrink-0" />
               <span>{t.guestBannerAction}</span>
             </button>
+          </div>
+        </div>
+      )}
+
+      {showOfflineBanner && (
+        <div
+          data-testid="offline-status-banner"
+          className="bg-amber-500/10 dark:bg-amber-500/15 border-b border-amber-500/20 px-3 sm:px-6 lg:px-5 pc:px-8 py-2 lg:py-1.5 pc:py-2"
+        >
+          <div className="max-w-7xl pc:max-w-[1400px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-1.5 sm:gap-3">
+            <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 text-xs text-center sm:text-left">
+              <WifiOff className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>
+                <strong>{t.offlineBannerTitle}</strong> {t.offlineBannerDesc}
+              </span>
+            </div>
+            {pendingSyncCount > 0 && (
+              <span className="text-2xs font-bold text-amber-800 dark:text-amber-200 bg-amber-500/15 dark:bg-amber-400/15 border border-amber-500/25 rounded-lg px-2.5 py-0.5 tabular-nums shrink-0">
+                {t.offlineBannerPending.replace('{count}', String(pendingSyncCount))}
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -258,6 +285,7 @@ export const Header: React.FC<HeaderProps> = ({
               onManualSync={onManualSync}
               isSyncingManual={isSyncingManual}
               syncStatus={syncStatus}
+              pendingSyncCount={pendingSyncCount}
               unresolvedConflictCount={unresolvedConflictCount}
             />
 

@@ -39,7 +39,8 @@ import {
   generateOpId,
   hasRealUserContent,
   mergeMonthData,
-  recoverLocalDataSources
+  recoverLocalDataSources,
+  areCategoryListsEqual
 } from '../utils/storage';
 import {
   DEFAULT_CATEGORIES,
@@ -646,6 +647,7 @@ export interface MergeQueuedMonthParams {
   monthKey: string;
   localData: MonthData;
   remoteData: MonthData;
+  baseData?: MonthData;
   pendingExpenseIds?: Set<string>;
   pendingFixedIds?: Set<string>;
   pendingExtraIncomeIds?: Set<string>;
@@ -657,16 +659,52 @@ export interface MergeQueuedMonthParams {
   now?: number;
 }
 
+function sumIncomeTargetedExtraIncomes(extraIncomes?: ExtraIncome[]): number {
+  return (extraIncomes || []).reduce(
+    (sum, ei) => (ei?.impactTarget === 'income' ? sum + toSafeNonNegativeNumber(ei.amount) : sum),
+    0
+  );
+}
+
+function areJarAdjustmentsEqual(
+  a?: Record<string | number, number>,
+  b?: Record<string | number, number>
+): boolean {
+  const normA = sanitizeJarAdjustments(a);
+  const normB = sanitizeJarAdjustments(b);
+  const keysA = Object.keys(normA);
+  const keysB = Object.keys(normB);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every(k => Number(normA[Number(k)] || 0) === Number(normB[Number(k)] || 0));
+}
+
+function areJarAdjustmentLogsEqual(
+  a?: MonthData['lastJarAdjustmentLog'] | null,
+  b?: MonthData['lastJarAdjustmentLog'] | null
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.date === b.date &&
+    a.exceededJarTitle === b.exceededJarTitle &&
+    Number(a.diff || 0) === Number(b.diff || 0) &&
+    Boolean(a.transferredToNextMonth) === Boolean(b.transferredToNextMonth) &&
+    (a.nextMonthKey ?? '') === (b.nextMonthKey ?? '')
+  );
+}
+
 /**
  * Merges a locally queued/pending MonthData with a server-confirmed remote MonthData
- * without losing additions from either device while honoring active deletion tombstones
- * and preserving the server's immutable createdAt timestamp.
+ * without losing additions/edits from either device while honoring active deletion tombstones
+ * (including indefinite offline deletions while the month remains queued) and preserving
+ * the server's immutable createdAt timestamp.
  */
 export function mergeQueuedMonthWithRemote(params: MergeQueuedMonthParams): MonthData {
   const {
     monthKey,
     localData,
     remoteData,
+    baseData,
     pendingExpenseIds,
     pendingFixedIds,
     pendingExtraIncomeIds,
@@ -696,7 +734,7 @@ export function mergeQueuedMonthWithRemote(params: MergeQueuedMonthParams): Mont
   const cleanRemoteFixed = (remoteData.fixedExpenses || []).filter(e => {
     const entry = getTombstoneEntry(deletedFixedIds, e.id);
     if (!entry) return true;
-    if (now - entry.deletedAt < 60000) return false;
+    if (isMonthInQueue || now - entry.deletedAt < 60000) return false;
     deletedFixedIds?.delete(entry.key);
     return true;
   });
@@ -704,7 +742,7 @@ export function mergeQueuedMonthWithRemote(params: MergeQueuedMonthParams): Mont
   const cleanRemoteVar = (remoteData.variableExpenses || []).filter(e => {
     const entry = getTombstoneEntry(deletedExpenseIds, e.id);
     if (!entry) return true;
-    if (now - entry.deletedAt < 60000) return false;
+    if (isMonthInQueue || now - entry.deletedAt < 60000) return false;
     deletedExpenseIds?.delete(entry.key);
     return true;
   });
@@ -712,7 +750,7 @@ export function mergeQueuedMonthWithRemote(params: MergeQueuedMonthParams): Mont
   const cleanRemoteExtraInc = (remoteData.extraIncomes || []).filter(e => {
     const entry = getTombstoneEntry(deletedExtraIncomeIds, e.id);
     if (!entry) return true;
-    if (now - entry.deletedAt < 60000) return false;
+    if (isMonthInQueue || now - entry.deletedAt < 60000) return false;
     deletedExtraIncomeIds?.delete(entry.key);
     return true;
   });
@@ -767,23 +805,135 @@ export function mergeQueuedMonthWithRemote(params: MergeQueuedMonthParams): Mont
   });
   cleanRemoteExtraInc.forEach(e => pendingExtraIncomeIds?.delete(e.id));
 
+  const mergedExtraIncomes = [...reconciledExtraInc, ...pendingExtraInc];
+
+  // 3-way resolution for scalar fields, categories, and jar adjustments when baseData is known
+  let resolvedIncome: number;
+  if (baseData) {
+    const baseWithoutExtraIncome = Math.max(
+      0,
+      toSafeNonNegativeNumber(baseData.income) - sumIncomeTargetedExtraIncomes(baseData.extraIncomes)
+    );
+    const localWithoutExtraIncome = Math.max(
+      0,
+      toSafeNonNegativeNumber(localData.income) - sumIncomeTargetedExtraIncomes(localData.extraIncomes)
+    );
+    const remoteWithoutExtraIncome = Math.max(
+      0,
+      toSafeNonNegativeNumber(remoteData.income) - sumIncomeTargetedExtraIncomes(remoteData.extraIncomes)
+    );
+
+    const localChangedBaseIncome = localWithoutExtraIncome !== baseWithoutExtraIncome;
+    const remoteChangedBaseIncome = remoteWithoutExtraIncome !== baseWithoutExtraIncome;
+    const resolvedBaseIncome = localChangedBaseIncome
+      ? localWithoutExtraIncome
+      : remoteChangedBaseIncome
+        ? remoteWithoutExtraIncome
+        : baseWithoutExtraIncome;
+
+    resolvedIncome = Math.max(
+      0,
+      resolvedBaseIncome + sumIncomeTargetedExtraIncomes(mergedExtraIncomes as ExtraIncome[])
+    );
+  } else {
+    resolvedIncome = toSafeNonNegativeNumber(localData.income);
+  }
+
+  let resolvedSavingsRate: number;
+  if (baseData) {
+    const baseRate = Math.min(100, toSafeNonNegativeNumber(baseData.savingsRate));
+    const localRate = Math.min(100, toSafeNonNegativeNumber(localData.savingsRate));
+    const remoteRate = Math.min(100, toSafeNonNegativeNumber(remoteData.savingsRate));
+    resolvedSavingsRate =
+      localRate !== baseRate ? localRate : remoteRate !== baseRate ? remoteRate : baseRate;
+  } else {
+    resolvedSavingsRate = Math.min(100, toSafeNonNegativeNumber(localData.savingsRate));
+  }
+
+  const localPos = localData.extraDaysPosition === 'start' ? 'start' : 'end';
+  const remotePos = remoteData.extraDaysPosition === 'start' ? 'start' : 'end';
+  let resolvedExtraDaysPosition: 'start' | 'end' = localPos;
+  if (baseData) {
+    const basePos = baseData.extraDaysPosition === 'start' ? 'start' : 'end';
+    resolvedExtraDaysPosition =
+      localPos !== basePos ? localPos : remotePos !== basePos ? remotePos : basePos;
+  }
+
+  const localCats = Array.isArray(localData.categories)
+    ? localData.categories.map(cleanCategory)
+    : [];
+  const remoteCats = Array.isArray(remoteData.categories)
+    ? remoteData.categories.map(cleanCategory)
+    : [];
+  let resolvedCategories: CategoryInfo[];
+  if (baseData) {
+    const baseCats = Array.isArray(baseData.categories)
+      ? baseData.categories.map(cleanCategory)
+      : [];
+    const localCatsChanged = !areCategoryListsEqual(localCats, baseCats);
+    const remoteCatsChanged = !areCategoryListsEqual(remoteCats, baseCats);
+    if (!localCatsChanged && remoteCatsChanged) {
+      resolvedCategories = remoteCats;
+    } else if (localCatsChanged && remoteCatsChanged) {
+      const mergedCatMap = new Map<string, CategoryInfo>();
+      remoteCats.forEach(c => mergedCatMap.set(c.id, c));
+      localCats.forEach(c => {
+        const existing = mergedCatMap.get(c.id);
+        mergedCatMap.set(c.id, existing ? { ...existing, ...c } : c);
+      });
+      resolvedCategories = Array.from(mergedCatMap.values());
+    } else {
+      resolvedCategories = localCats.length > 0 ? localCats : remoteCats;
+    }
+  } else {
+    resolvedCategories = Array.isArray(localData.categories) ? localCats : remoteCats;
+  }
+
+  const localAdj = sanitizeJarAdjustments(localData.jarAdjustments);
+  const remoteAdj = sanitizeJarAdjustments(remoteData.jarAdjustments);
+  let resolvedJarAdjustments: Record<number, number> = localAdj;
+  if (baseData) {
+    const baseAdj = sanitizeJarAdjustments(baseData.jarAdjustments);
+    const localAdjChanged = !areJarAdjustmentsEqual(localAdj, baseAdj);
+    const remoteAdjChanged = !areJarAdjustmentsEqual(remoteAdj, baseAdj);
+    if (!localAdjChanged && remoteAdjChanged) {
+      resolvedJarAdjustments = remoteAdj;
+    } else if (localAdjChanged && remoteAdjChanged) {
+      resolvedJarAdjustments = { ...remoteAdj, ...localAdj };
+    }
+  }
+
+  const localLog = localData.lastJarAdjustmentLog
+    ? (cleanJarAdjustmentLog(localData.lastJarAdjustmentLog) ?? undefined)
+    : undefined;
+  const remoteLog = remoteData.lastJarAdjustmentLog
+    ? (cleanJarAdjustmentLog(remoteData.lastJarAdjustmentLog) ?? undefined)
+    : undefined;
+  let resolvedLog = localLog;
+  if (baseData) {
+    const baseLog = baseData.lastJarAdjustmentLog
+      ? (cleanJarAdjustmentLog(baseData.lastJarAdjustmentLog) ?? undefined)
+      : undefined;
+    const localLogChanged = !areJarAdjustmentLogsEqual(localLog, baseLog);
+    const remoteLogChanged = !areJarAdjustmentLogsEqual(remoteLog, baseLog);
+    if (!localLogChanged && remoteLogChanged) {
+      resolvedLog = remoteLog;
+    }
+  }
+
   const preservedCreatedAt =
     sanitizeMonthCreatedAt(remoteData.createdAt) ?? sanitizeMonthCreatedAt(localData.createdAt);
 
   return {
-    income: toSafeNonNegativeNumber(localData.income),
-    savingsRate: Math.min(100, toSafeNonNegativeNumber(localData.savingsRate)),
-    extraDaysPosition: localData.extraDaysPosition === 'start' ? 'start' : 'end',
-    categories: Array.isArray(localData.categories)
-      ? localData.categories.map(cleanCategory)
-      : (remoteData.categories || []).map(cleanCategory),
+    income: resolvedIncome,
+    savingsRate: resolvedSavingsRate,
+    extraDaysPosition: resolvedExtraDaysPosition,
+    categories: resolvedCategories,
     variableExpenses: [...reconciledVar, ...pendingVarExpenses],
     fixedExpenses: [...reconciledFixed, ...pendingFixExpenses],
-    extraIncomes: [...reconciledExtraInc, ...pendingExtraInc],
-    jarAdjustments: sanitizeJarAdjustments(localData.jarAdjustments),
-    lastJarAdjustmentLog: localData.lastJarAdjustmentLog
-      ? (cleanJarAdjustmentLog(localData.lastJarAdjustmentLog) ?? undefined)
-      : undefined,
+    extraIncomes: mergedExtraIncomes,
+    jarAdjustments: resolvedJarAdjustments,
+    lastJarAdjustmentLog: resolvedLog,
     ...(preservedCreatedAt ? { createdAt: preservedCreatedAt } : {}),
   };
 }
@@ -792,6 +942,7 @@ export interface ReconcileManualSyncMonthsParams {
   remoteMonths: Record<string, MonthData>;
   localMonths: Record<string, MonthData>;
   queuedMonths?: Record<string, MonthData>;
+  queuedBaseMonths?: Record<string, MonthData>;
   activeConflicts: Record<string, MonthConflictInfo>;
   pendingMonthKeys: Set<string>;
   dirtyMonthKeys?: Set<string>;
@@ -821,7 +972,7 @@ export interface ReconcileManualSyncMonthsResult {
  * 4. For untouched clean months (`!pending && !dirty`), adopts `remoteMonths[mKey]` directly
  *    and NEVER overwrites newer cloud records with stale local caches.
  * 5. Only uploads unqueued local months if Firestore has no record of them and they contain
- *    real user content.
+ *    real user content (or an explicitly queued reset month).
  */
 export function reconcileManualSyncMonths(
   params: ReconcileManualSyncMonthsParams
@@ -830,6 +981,7 @@ export function reconcileManualSyncMonths(
     remoteMonths,
     localMonths,
     queuedMonths = {},
+    queuedBaseMonths = {},
     activeConflicts,
     pendingMonthKeys,
     dirtyMonthKeys = new Set<string>(),
@@ -890,6 +1042,7 @@ export function reconcileManualSyncMonths(
           monthKey: mKey,
           localData: candidateLocal,
           remoteData: remoteMonth,
+          baseData: queuedBaseMonths[mKey],
           pendingExpenseIds,
           pendingFixedIds,
           pendingExtraIncomeIds,
@@ -906,7 +1059,7 @@ export function reconcileManualSyncMonths(
         }
       } else {
         mergedMonths[mKey] = candidateLocal;
-        if (hasRealUserContent(candidateLocal)) {
+        if (hasRealUserContent(candidateLocal) || pendingMonthKeys.has(mKey)) {
           monthsToUpload[mKey] = candidateLocal;
         }
       }
@@ -1790,6 +1943,31 @@ export async function fetchExtraIncomeCategoriesFromFirestore(
       return normalizeDefaultExtraIncomeCategories(cData.categories);
     }
     return null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function fetchUserProfileFromFirestore(
+  userId: string,
+  options?: { fromServer?: boolean }
+): Promise<UserProfileDoc | null> {
+  verifyUserAuthorization(userId);
+  const path = `users/${userId}`;
+  const useServerRead =
+    options?.fromServer !== false &&
+    typeof getDocFromServer === 'function' &&
+    (typeof navigator === 'undefined' || navigator.onLine !== false);
+  try {
+    const userDocRef = doc(db, 'users', userId);
+    const snap = await withTimeout(
+      useServerRead ? getDocFromServer(userDocRef) : getDoc(userDocRef),
+      25000
+    );
+    if (!snap.exists()) {
+      return null;
+    }
+    return snap.data() as UserProfileDoc;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }

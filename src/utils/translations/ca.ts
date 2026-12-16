@@ -347,4 +347,8 @@ export const CA_TRANSLATIONS: Translations = {
   pwaUpdateCheckedOk: 'Comprovat correctament. Versió al dia.',
   pwaUpdatingProgress: 'Actualitzant NITA...',
   pwaClearingCache: 'Netejant la memòria cau i recarregant...',
+
+  offlineBannerTitle: 'Sense connexió:',
+  offlineBannerDesc: 'Les teves dades es desen automàticament en aquest dispositiu i se sincronitzaran en tornar a estar en línia.',
+  offlineBannerPending: '{count} canvi(s) pendent(s) de sincronitzar',
 };

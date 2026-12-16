@@ -26,6 +26,7 @@ export const GUEST_STORAGE_KEY = 'nita_guest_app_data_v1';
 export const GUEST_CATEGORIES_STORAGE_KEY = 'nita_guest_categories_v1';
 export const GUEST_EXTRA_INCOME_CATEGORIES_KEY = 'nita_guest_extra_categories_v1';
 export const PENDING_SYNC_QUEUE_KEY = 'nita_pending_sync_queue_v1';
+export const USER_TOMBSTONES_STORAGE_KEY_PREFIX = 'nita_user_tombstones_';
 
 export function getUserStorageKey(userId: string): string {
   return `nita_user_data_${userId}`;
@@ -37,6 +38,94 @@ export function getUserCategoriesKey(userId: string): string {
 
 export function getUserExtraIncomeCategoriesKey(userId: string): string {
   return `nita_user_extra_categories_${userId}`;
+}
+
+export function getUserTombstonesKey(userId: string): string {
+  return `${USER_TOMBSTONES_STORAGE_KEY_PREFIX}${userId}`;
+}
+
+export interface DeletionTombstones {
+  fixed: Map<string, number>;
+  expenses: Map<string, number>;
+  extraIncomes: Map<string, number>;
+}
+
+const TOMBSTONE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+function deserializeTombstoneEntries(raw: unknown, now: number): Map<string, number> {
+  const map = new Map<string, number>();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return map;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const ts = Number(v);
+    if (typeof k === 'string' && k.length > 0 && Number.isFinite(ts) && ts > 0 && now - ts < TOMBSTONE_MAX_AGE_MS) {
+      map.set(k, ts);
+    }
+  }
+  return map;
+}
+
+export function loadDeletionTombstones(userId?: string | null): DeletionTombstones {
+  const empty: DeletionTombstones = {
+    fixed: new Map(),
+    expenses: new Map(),
+    extraIncomes: new Map(),
+  };
+  if (!userId || typeof userId !== 'string' || !userId.trim() || typeof localStorage === 'undefined') {
+    return empty;
+  }
+  try {
+    const raw = localStorage.getItem(getUserTombstonesKey(userId));
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as {
+      fixed?: Record<string, unknown>;
+      expenses?: Record<string, unknown>;
+      extraIncomes?: Record<string, unknown>;
+    };
+    const now = Date.now();
+    return {
+      fixed: deserializeTombstoneEntries(parsed?.fixed, now),
+      expenses: deserializeTombstoneEntries(parsed?.expenses, now),
+      extraIncomes: deserializeTombstoneEntries(parsed?.extraIncomes, now),
+    };
+  } catch (e) {
+    console.error('Error loading deletion tombstones from localStorage:', e);
+    return empty;
+  }
+}
+
+export function saveDeletionTombstones(
+  userId: string | null | undefined,
+  tombstones: DeletionTombstones
+): boolean {
+  if (!userId || typeof userId !== 'string' || !userId.trim() || typeof localStorage === 'undefined') {
+    return false;
+  }
+  try {
+    const key = getUserTombstonesKey(userId);
+    const fixedObj = Object.fromEntries(tombstones.fixed.entries());
+    const expensesObj = Object.fromEntries(tombstones.expenses.entries());
+    const extraIncomesObj = Object.fromEntries(tombstones.extraIncomes.entries());
+    const isEmpty =
+      Object.keys(fixedObj).length === 0 &&
+      Object.keys(expensesObj).length === 0 &&
+      Object.keys(extraIncomesObj).length === 0;
+    if (isEmpty) {
+      localStorage.removeItem(key);
+      return true;
+    }
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        fixed: fixedObj,
+        expenses: expensesObj,
+        extraIncomes: extraIncomesObj,
+      })
+    );
+    return true;
+  } catch (e) {
+    console.error('Error saving deletion tombstones to localStorage:', e);
+    return false;
+  }
 }
 
 export function resolveStorageKeys(
@@ -73,6 +162,7 @@ export interface PendingSyncItem {
   year?: number;
   month?: number;
   data?: MonthData;
+  baseData?: MonthData;
   categories?: CategoryInfo[];
   preferences?: { currency?: CurrencyCode; language?: string };
   timestamp: number;
@@ -116,12 +206,17 @@ export function enqueuePendingMonth(
   year: number,
   month: number,
   data: MonthData,
-  opId?: string
+  opId?: string,
+  options?: { baseData?: MonthData; replaceBaseData?: boolean }
 ): string | null {
   const finalOpId = opId || generateOpId();
   try {
     const currentQueue = getPendingSyncQueue();
     const id = `${userId}_month_${monthKey}`;
+    const existing = currentQueue.find(q => q.id === id);
+    const resolvedBaseData = options?.replaceBaseData
+      ? options.baseData
+      : (existing?.baseData ?? options?.baseData);
     const item: PendingSyncItem = {
       id,
       userId,
@@ -131,6 +226,7 @@ export function enqueuePendingMonth(
       year,
       month,
       data,
+      ...(resolvedBaseData ? { baseData: resolvedBaseData } : {}),
       timestamp: Date.now(),
     };
     // Upsert: replace previous pending copy of this month with latest state
@@ -216,12 +312,17 @@ export function enqueuePendingPreferences(
   try {
     const currentQueue = getPendingSyncQueue();
     const id = `${userId}_preferences`;
+    const existing = currentQueue.find(q => q.id === id);
+    const mergedPreferences = {
+      ...(existing?.preferences || {}),
+      ...preferences,
+    };
     const item: PendingSyncItem = {
       id,
       userId,
       type: 'preferences',
       opId: finalOpId,
-      preferences,
+      preferences: mergedPreferences,
       timestamp: Date.now(),
     };
     const filtered = currentQueue.filter(q => q.id !== id);

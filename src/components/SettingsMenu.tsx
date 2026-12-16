@@ -74,6 +74,7 @@ interface SettingsMenuProps {
   onManualSync?: () => Promise<void> | void;
   isSyncingManual?: boolean;
   syncStatus?: 'idle' | 'syncing' | 'synced' | 'error' | 'offline' | 'unauthenticated';
+  pendingSyncCount?: number;
   unresolvedConflictCount?: number;
   initialOpen?: boolean;
 }
@@ -101,6 +102,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   onManualSync,
   isSyncingManual = false,
   syncStatus = 'idle',
+  pendingSyncCount: propPendingSyncCount,
   unresolvedConflictCount = 0,
   initialOpen = false,
 }) => {
@@ -152,7 +154,8 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
     hasRealEmail && (user as { emailVerified?: boolean } | null)?.emailVerified
   );
   const scopedUserId = isGuestMode ? undefined : user?.uid;
-  const pendingSyncCount = user && !isGuestMode ? getPendingSyncQueue(user.uid).length : 0;
+  const pendingSyncCount =
+    propPendingSyncCount ?? (user && !isGuestMode ? getPendingSyncQueue(user.uid).length : 0);
   const isSyncingNow = isSyncingManual || syncStatus === 'syncing';
   const hasSyncError =
     syncStatus === 'error' ||

@@ -347,4 +347,8 @@ export const ES_TRANSLATIONS: Translations = {
   pwaUpdateCheckedOk: 'Verificado correctamente. Versión al día.',
   pwaUpdatingProgress: 'Actualizando NITA...',
   pwaClearingCache: 'Limpiando caché y recargando...',
+
+  offlineBannerTitle: 'Sin conexión:',
+  offlineBannerDesc: 'Tus datos se guardan automáticamente en este dispositivo y se sincronizarán al volver a estar en línea.',
+  offlineBannerPending: '{count} cambio(s) pendiente(s) de sincronizar',
 };

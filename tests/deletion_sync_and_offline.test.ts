@@ -44,8 +44,17 @@ import {
   getPendingSyncQueue,
   createFreshMonthData,
   getUserStorageKey,
-  GUEST_STORAGE_KEY
+  GUEST_STORAGE_KEY,
+  loadDeletionTombstones,
+  saveDeletionTombstones,
+  enqueuePendingPreferences,
+  buildResetMonthData,
+  getUserTombstonesKey
 } from '../src/utils/storage';
+import {
+  mergeQueuedMonthWithRemote,
+  reconcileManualSyncMonths
+} from '../src/services/budgetSyncService';
 import { MonthData, FixedExpense } from '../src/types/budget';
 
 describe('Diagnóstico y Corrección de Eliminación de Gastos Fijos y Sincronización', () => {
@@ -213,6 +222,13 @@ describe('Diagnóstico y Corrección de Eliminación de Gastos Fijos y Sincroniz
 });
 
 describe('Diagnóstico y Corrección de Inicio Offline (PWA)', () => {
+  const userId = 'user_test_pwa_offline_123';
+  const monthKey = '2026-10';
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
   test('6. vite.config.ts tiene configurado injectRegister: auto, navigateFallback y devOptions activas', () => {
     const viteConfigContent = fs.readFileSync(path.resolve(process.cwd(), 'vite.config.ts'), 'utf-8');
     assert.ok(viteConfigContent.includes("injectRegister: 'auto'"), 'injectRegister debe ser auto');
@@ -233,4 +249,116 @@ describe('Diagnóstico y Corrección de Inicio Offline (PWA)', () => {
     assert.ok(authContextContent.includes('fbUser.getIdTokenResult(false)'), 'Debe inspeccionar claims cacheados offline sin exigir red');
     assert.ok(!authContextContent.includes("if (currentChoice === 'password' || currentChoice === 'offline')"), 'No debe ignorar onAuthStateChanged para cuentas password');
   });
+
+  test('9. Tombstones persisten por usuario en localStorage tras recarga de página sin filtrarse a otra cuenta', () => {
+    const t0 = Date.now();
+    saveDeletionTombstones(userId, {
+      fixed: new Map([[`${monthKey}::f_del_1`, t0]]),
+      expenses: new Map([[`${monthKey}::v_del_1`, t0]]),
+      extraIncomes: new Map([[`${monthKey}::ei_del_1`, t0]]),
+    });
+
+    assert.ok(localStorage.getItem(getUserTombstonesKey(userId)), 'Debe guardar tombstones en clave aislada por usuario');
+
+    const loadedSelf = loadDeletionTombstones(userId);
+    assert.strictEqual(loadedSelf.fixed.get(`${monthKey}::f_del_1`), t0);
+    assert.strictEqual(loadedSelf.expenses.get(`${monthKey}::v_del_1`), t0);
+    assert.strictEqual(loadedSelf.extraIncomes.get(`${monthKey}::ei_del_1`), t0);
+
+    const loadedOtherUser = loadDeletionTombstones('other_user_999');
+    assert.strictEqual(loadedOtherUser.fixed.size, 0);
+    assert.strictEqual(loadedOtherUser.expenses.size, 0);
+    assert.strictEqual(loadedOtherUser.extraIncomes.size, 0);
+  });
+
+  test('10. Eliminaciones realizadas offline hace más de 1 hora no resucitan cuando el mes sigue en cola', () => {
+    const deletedAt = 1_700_000_000_000;
+    const oneHourLater = deletedAt + 3_600_000;
+
+    const merged = mergeQueuedMonthWithRemote({
+      monthKey,
+      localData: {
+        ...createFreshMonthData(),
+        income: 100000,
+        fixedExpenses: [],
+        variableExpenses: [],
+        extraIncomes: [],
+      },
+      remoteData: {
+        ...createFreshMonthData(),
+        income: 100000,
+        fixedExpenses: [
+          { id: 'f_old', name: 'Alquiler', amount: 40000, category: 'housing', isPaid: false },
+        ],
+        variableExpenses: [
+          { id: 'v_old', date: '2026-10-05', description: 'Café', amount: 2500, category: 'food' },
+        ],
+        extraIncomes: [
+          { id: 'ei_old', date: '2026-10-06', description: 'Reintegro', amount: 1500, category: 'extra_refund', impactTarget: 'jar' },
+        ],
+      },
+      deletedFixedIds: new Map([[`${monthKey}::f_old`, deletedAt]]),
+      deletedExpenseIds: new Map([[`${monthKey}::v_old`, deletedAt]]),
+      deletedExtraIncomeIds: new Map([[`${monthKey}::ei_old`, deletedAt]]),
+      isMonthInQueue: true,
+      now: oneHourLater,
+    });
+
+    assert.strictEqual(merged.fixedExpenses.length, 0);
+    assert.strictEqual(merged.variableExpenses.length, 0);
+    assert.strictEqual(merged.extraIncomes?.length ?? 0, 0);
+  });
+
+  test('11. Reinicio de mes realizado sin conexión anula ítems remotos previos y queda en monthsToUpload', () => {
+    const deletedAt = Date.now() - 180_000;
+    const remoteBeforeReset: MonthData = {
+      ...createFreshMonthData(),
+      income: 200000,
+      savingsRate: 20,
+      fixedExpenses: [
+        { id: 'f_1', name: 'Internet', amount: 20000, category: 'services', isPaid: true },
+      ],
+      variableExpenses: [
+        { id: 'v_1', date: '2026-10-03', description: 'Supermercado', amount: 30000, category: 'food' },
+      ],
+      extraIncomes: [
+        { id: 'ei_1', date: '2026-10-04', description: 'Venta', amount: 5000, category: 'extra_sales', impactTarget: 'jar' },
+      ],
+    };
+
+    const resetLocal = buildResetMonthData(remoteBeforeReset);
+    enqueuePendingMonth(userId, monthKey, 2026, 9, resetLocal, 'op_reset_1', {
+      baseData: remoteBeforeReset,
+    });
+
+    const reconciled = reconcileManualSyncMonths({
+      remoteMonths: { [monthKey]: remoteBeforeReset },
+      localMonths: { [monthKey]: resetLocal },
+      queuedMonths: { [monthKey]: resetLocal },
+      queuedBaseMonths: { [monthKey]: remoteBeforeReset },
+      activeConflicts: {},
+      pendingMonthKeys: new Set([monthKey]),
+      deletedFixedIds: new Map([[`${monthKey}::f_1`, deletedAt]]),
+      deletedExpenseIds: new Map([[`${monthKey}::v_1`, deletedAt]]),
+      deletedExtraIncomeIds: new Map([[`${monthKey}::ei_1`, deletedAt]]),
+    });
+
+    assert.strictEqual(reconciled.mergedMonths[monthKey].income, 0);
+    assert.strictEqual(reconciled.mergedMonths[monthKey].savingsRate, 0);
+    assert.strictEqual(reconciled.mergedMonths[monthKey].fixedExpenses.length, 0);
+    assert.strictEqual(reconciled.mergedMonths[monthKey].variableExpenses.length, 0);
+    assert.ok(reconciled.monthsToUpload[monthKey], 'El mes reiniciado debe subirse a la nube para replicarse en otros dispositivos');
+    assert.strictEqual(reconciled.monthsToUpload[monthKey].income, 0);
+  });
+
+  test('12. enqueuePendingPreferences combina moneda e idioma sin sobrescribirse entre sí sin conexión', () => {
+    enqueuePendingPreferences(userId, { currency: 'USD' }, 'op_curr');
+    enqueuePendingPreferences(userId, { language: 'en' }, 'op_lang');
+
+    const queue = getPendingSyncQueue(userId);
+    const prefItem = queue.find(item => item.type === 'preferences');
+    assert.ok(prefItem);
+    assert.deepStrictEqual(prefItem?.preferences, { currency: 'USD', language: 'en' });
+  });
 });
+
