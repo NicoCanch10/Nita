@@ -1,5 +1,6 @@
 {
   "firestore": {
+    "database": "ai-studio-distribuidordedi-aff91045-91e1-4730-8049-ab5f53276b3f",
     "rules": "firestore.rules"
   },
   "emulators": {

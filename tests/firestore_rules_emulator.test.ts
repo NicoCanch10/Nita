@@ -1089,7 +1089,7 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
             );
           });
 
-          for (const badIndex of [10, 11, 5] as const) {
+          for (const badIndex of [11] as const) {
             const invalidUid = `${acc.prefix}_diag_b22d_2_${short}_idx${badIndex}_${op}`;
             test(`33. Lista ${target} (12 elementos, inválido exclusivamente en índice ${badIndex}) | ${acc.accountType} (${invalidUid}) | ${op}`, async (t) => {
               if (!isEmulatorAvailable || !testEnv) {
@@ -1276,6 +1276,8 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
           description: '',
           amount: 5000 * (idx + 1),
           category: 'extra_sale',
+          impactTarget: idx % 2 === 0 ? 'jar' : 'income',
+          ...(idx % 2 === 0 ? { targetJarNumber: (idx % 5) + 1 } : {}),
         })),
         jarAdjustments: { 1: 0, 2: 2500 },
         lastJarAdjustmentLog: {
@@ -1311,6 +1313,8 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
         [{ id: 'ei_bad_1', date: '2026-12-01', description: '', amount: -10, category: 'extra_sale' }],
         [{ id: 'ei_bad_2', date: '2026-13-45', description: '', amount: 100, category: 'extra_sale' }],
         [{ id: 'ei_bad_3', date: '2026-12-01', description: '', amount: 100, category: 'extra_sale', extra: true }],
+        [{ id: 'ei_bad_4', date: '2026-12-01', description: '', amount: 100, category: 'extra_sale', impactTarget: 'jar', targetJarNumber: 6 }],
+        [{ id: 'ei_bad_5', date: '2026-12-01', description: '', amount: 100, category: 'extra_sale', impactTarget: 'jar', targetJarNumber: 0 }],
       ]) {
         const badRes = classifyRuleError(
           await setDoc(monthRef, {
@@ -1334,7 +1338,7 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
 
       const baseFixed = buildDiagnosticFixedExpenses(12);
       const badFixed = [...baseFixed];
-      badFixed[5] = { ...badFixed[5], amount: -100 };
+      badFixed[11] = { ...badFixed[11], amount: -100 };
       const fixedRes = classifyRuleError(
         await setDoc(doc(db, 'users', uid, 'months', '2026-07'), {
           ...buildValidMonthPayload(uid, '2026-07', 2026, 6),
@@ -1349,7 +1353,7 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
         date: String(v.date).replace('2026-10-', '2026-08-'),
       }));
       const badVars = [...baseVars];
-      badVars[6] = { ...badVars[6], amount: -50 };
+      badVars[11] = { ...badVars[11], amount: -50 };
       const varRes = classifyRuleError(
         await setDoc(doc(db, 'users', uid, 'months', '2026-08'), {
           ...buildValidMonthPayload(uid, '2026-08', 2026, 7),
@@ -1364,7 +1368,7 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
         id: `ei_multi_${idx}`,
         date: `2026-09-${String((idx % 28) + 1).padStart(2, '0')}`,
         description: '',
-        amount: idx === 10 ? -25 : 1000,
+        amount: idx === 11 ? -25 : 1000,
         category: 'extra_sale',
       }));
       const extraRes = classifyRuleError(

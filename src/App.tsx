@@ -149,6 +149,8 @@ function MainApp() {
   const isFlushingRef = useRef(false);
   const pullSyncInFlightRef = useRef<Promise<void> | null>(null);
   const lastAuthoritativeServerSyncAtRef = useRef<number>(0);
+  const consecutiveSyncFailuresRef = useRef<number>(0);
+  const nextSyncRetryAtRef = useRef<number>(0);
   const pendingExpenseIdsRef = useRef<Set<string>>(new Set());
   const pendingFixedIdsRef = useRef<Set<string>>(new Set());
   const pendingExtraIncomeIdsRef = useRef<Set<string>>(new Set());
@@ -188,6 +190,8 @@ function MainApp() {
   useEffect(() => {
     dirtyFinancialMonthKeysRef.current.clear();
     lastAuthoritativeServerSyncAtRef.current = 0;
+    consecutiveSyncFailuresRef.current = 0;
+    nextSyncRetryAtRef.current = 0;
     const loadedTombstones = loadDeletionTombstones(isGuestMode ? undefined : user?.uid);
     deletedFixedIdsRef.current = loadedTombstones.fixed;
     deletedExpenseIdsRef.current = loadedTombstones.expenses;
@@ -993,15 +997,18 @@ function MainApp() {
       },
       (error) => {
         if (!isMounted) return;
-        console.error('[Firestore Error en suscripción de meses]:', error);
+        const code = ((error as { code?: string })?.code || '').toLowerCase();
+        const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+        if (!isOfflineNow && (code.includes('unauthenticated') || code.includes('permission-denied'))) {
+          console.warn('[Firestore Error en suscripción de meses]:', error);
+        }
         if (initialFallbackTimer) {
           clearTimeout(initialFallbackTimer);
           initialFallbackTimer = null;
         }
         setIsCloudSyncReady(false);
         isCloudSyncReadyRef.current = false;
-        setSyncStatus('error');
-        const code = ((error as { code?: string })?.code || '').toLowerCase();
+        setSyncStatus(isOfflineNow ? 'offline' : 'error');
         if (code.includes('unauthenticated') || code.includes('permission-denied')) {
           void verifySessionStatus();
         }
@@ -1189,6 +1196,8 @@ function MainApp() {
 
     const handleOnlineReconnect = () => {
       if (!user || isGuestMode) return;
+      consecutiveSyncFailuresRef.current = 0;
+      nextSyncRetryAtRef.current = 0;
       flushPendingColorChangesToQueueRef.current(user.uid);
       if (auth.currentUser?.uid === user.uid) {
         if (!isFirebaseAuthActive) {
@@ -1404,28 +1413,36 @@ function MainApp() {
           }
         }
 
-        const uploadPromises = Object.entries(reconciled.monthsToUpload)
-          .filter(([mKey]) => !unresolvedConflictsRef.current[mKey])
-          .map(([mKey, mData]) => {
-            const parsed = parseMonthKeyParts(mKey);
-            const y = parsed ? parsed.year : yearRef.current;
-            const m = parsed ? parsed.month : monthRef.current;
-            const opId = uploadOps[mKey];
-            return saveMonthToFirestoreSerialized(user.uid, mKey, y, m, mData).then(() => {
-              if (opId) {
-                const removed = removePendingMonthFromQueue(user.uid, mKey, opId);
-                if (removed) {
-                  dirtyFinancialMonthKeysRef.current.delete(mKey);
-                }
-              } else {
-                removePendingSyncItemUnconditionally(`${user.uid}_month_${mKey}`);
+        const uploadEntries = Object.entries(reconciled.monthsToUpload).filter(
+          ([mKey]) => !unresolvedConflictsRef.current[mKey]
+        );
+        const uploadPromises = uploadEntries.map(([mKey, mData]) => {
+          const parsed = parseMonthKeyParts(mKey);
+          const y = parsed ? parsed.year : yearRef.current;
+          const m = parsed ? parsed.month : monthRef.current;
+          const opId = uploadOps[mKey];
+          return saveMonthToFirestoreSerialized(user.uid, mKey, y, m, mData).then(() => {
+            if (opId) {
+              const removed = removePendingMonthFromQueue(user.uid, mKey, opId);
+              if (removed) {
                 dirtyFinancialMonthKeysRef.current.delete(mKey);
               }
-            });
+            } else {
+              removePendingSyncItemUnconditionally(`${user.uid}_month_${mKey}`);
+              dirtyFinancialMonthKeysRef.current.delete(mKey);
+            }
           });
+        });
 
         const results = await Promise.allSettled(uploadPromises);
-        const hasErrors = results.some(r => r.status === 'rejected');
+        const failedMonthKeys = new Set<string>();
+        results.forEach((r, idx) => {
+          if (r.status === 'rejected') {
+            const failedKey = uploadEntries[idx]?.[0];
+            if (failedKey) failedMonthKeys.add(failedKey);
+          }
+        });
+        const hasErrors = failedMonthKeys.size > 0;
         if (hasErrors) {
           console.warn('[Sync] Advertencia: algunos meses no pudieron subirse inmediatamente');
         } else if (getPendingSyncQueue(user.uid).filter(i => i.type === 'month').length === 0) {
@@ -1495,8 +1512,11 @@ function MainApp() {
           }
         }
 
-        // 5. Procesar cualquier operación restante en cola (categorías pendientes, preferencias o reintentos)
-        const queueRes = await processPendingSyncQueue(user.uid);
+        // 5. Procesar cualquier operación restante en cola (categorías pendientes, preferencias o reintentos),
+        // omitiendo los meses que acaban de fallar en el paso 3 para no duplicar errores en el mismo ciclo.
+        const queueRes = await processPendingSyncQueue(user.uid, {
+          skipMonthKeys: failedMonthKeys,
+        });
 
         // 6. Determinar estado de sincronización y desbloquear isCloudSyncReady si todas las operaciones tuvieron éxito
         const syncOutcome = finalizeManualSyncStatus({
@@ -1527,8 +1547,19 @@ function MainApp() {
         if (!remotePullFailed) {
           lastAuthoritativeServerSyncAtRef.current = Date.now();
         }
+        if (syncOutcome.nextSyncStatus === 'synced') {
+          consecutiveSyncFailuresRef.current = 0;
+          nextSyncRetryAtRef.current = 0;
+        } else if (hasErrors || catUploadError || remotePullFailed || queueRes.remainingCount > 0) {
+          consecutiveSyncFailuresRef.current += 1;
+          const backoffMs = Math.min(120_000, 15_000 * Math.pow(2, consecutiveSyncFailuresRef.current - 1));
+          nextSyncRetryAtRef.current = Date.now() + backoffMs;
+        }
         setSyncStatus(syncOutcome.nextSyncStatus);
       } catch (err) {
+        consecutiveSyncFailuresRef.current += 1;
+        const backoffMs = Math.min(120_000, 15_000 * Math.pow(2, consecutiveSyncFailuresRef.current - 1));
+        nextSyncRetryAtRef.current = Date.now() + backoffMs;
         console.error('Error durante sincronización con Google:', err);
         setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
       } finally {
@@ -1552,6 +1583,8 @@ function MainApp() {
   performPullFirstSyncRef.current = performPullFirstSync;
 
   const handleManualSync = useCallback(async () => {
+    consecutiveSyncFailuresRef.current = 0;
+    nextSyncRetryAtRef.current = 0;
     await performPullFirstSync({ showManualSpinner: true });
   }, [performPullFirstSync]);
 
@@ -1603,7 +1636,10 @@ function MainApp() {
           setSyncStatus('error');
         }
       } catch (err) {
-        console.warn('Reintento de sincronización con Google falló, se reintentará en 5 segundos:', err);
+        consecutiveSyncFailuresRef.current += 1;
+        const backoffMs = Math.min(120_000, 15_000 * Math.pow(2, consecutiveSyncFailuresRef.current - 1));
+        nextSyncRetryAtRef.current = Date.now() + backoffMs;
+        console.warn('Reintento de sincronización con Google falló, se aplicará espera exponencial:', err);
         setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
       } finally {
         isFlushingRef.current = false;
@@ -1620,7 +1656,13 @@ function MainApp() {
         syncStatusRef.current === 'error' ||
         syncStatusRef.current === 'offline';
       if (isFailedOrPending) {
-        void flushQueue();
+        if (
+          isOnlineRef.current &&
+          (typeof navigator === 'undefined' || navigator.onLine) &&
+          Date.now() >= nextSyncRetryAtRef.current
+        ) {
+          void flushQueue();
+        }
         return;
       }
 
@@ -1755,6 +1797,8 @@ function MainApp() {
 
     // Enqueue and persist to Firestore with opId tracking
     if (user && !isGuestMode) {
+      consecutiveSyncFailuresRef.current = 0;
+      nextSyncRetryAtRef.current = 0;
       const [parsedTargetYStr, parsedTargetMStr] = targetMonthKey.split('-');
       const derivedTargetY = parseInt(parsedTargetYStr, 10);
       const derivedTargetM = parseInt(parsedTargetMStr, 10) - 1;

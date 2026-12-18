@@ -188,7 +188,7 @@ export default defineConfig(({ command }) => {
         },
         devOptions: {
           enabled: true,
-          type: 'module',
+          type: 'classic',
         },
       }),
     ],
@@ -213,6 +213,17 @@ export default defineConfig(({ command }) => {
             }
             if (id.includes('/src/utils/translations/')) {
               return 'app-translations';
+            }
+            if (id.includes('/src/components/OnboardingModal')) {
+              return 'app-onboarding';
+            }
+            if (
+              id.includes('/src/components/ExtraIncomesSection') ||
+              id.includes('/src/components/FixedExpensesSection') ||
+              id.includes('/src/components/DailyExpensesSection') ||
+              id.includes('/src/components/FiveJarsSection')
+            ) {
+              return 'app-budget-sections';
             }
           },
         },

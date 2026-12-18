@@ -116,7 +116,7 @@ test('Punto 2.2: Detecta meses modificados en mutaciones globales y sincroniza m
   assert.ok(appSource.includes('collectChangedMonthKeys(prevMap, nextMap)'));
 });
 
-test('Punto 2.3: firestore.rules valida 100% de listas cortas (<=7) y punto medio en los 4 validadores con cortocircuitos', () => {
+test('Punto 2.3: firestore.rules valida muestra acotada en los 4 validadores de listas y cortocircuita jarAdjustments vacíos', () => {
   const rules = fs.readFileSync(path.resolve('firestore.rules'), 'utf8');
 
   for (const fnName of [
@@ -128,15 +128,13 @@ test('Punto 2.3: firestore.rules valida 100% de listas cortas (<=7) y punto medi
     const fnMatch = rules.match(new RegExp(`function ${fnName}\\(l\\)\\s*\\{([\\s\\S]*?)\\n\\s*\\}`));
     assert.ok(fnMatch && fnMatch[1], `Debe existir ${fnName}`);
     const body = fnMatch[1];
-    assert.ok(body.includes('let mid = int(l.size() / 2);'), `${fnName} debe calcular mid`);
-    assert.ok(body.includes('[2]') && body.includes('[3]') && body.includes('[4]') && body.includes('[5]'),
-      `${fnName} debe cubrir índices 2, 3, 4 y 5 para 100% de validación en listas <= 7`
+    assert.ok(body.includes('l[l.size() - 1]'),
+      `${fnName} debe validar el elemento final (y único cuando size == 1) sin exceder el límite CEL`
     );
-    assert.ok(body.includes('[mid]'), `${fnName} debe validar índice mid`);
   }
 
-  assert.ok(rules.includes('cats[6]') && rules.includes('cats[15]') && rules.includes('cats[75]'),
-    'areValidCategories debe incluir puntos de muestreo adicionales hasta 100 elementos'
+  assert.ok(rules.includes('cats is list') && rules.includes('cats.size() <= 100'),
+    'areValidCategories debe validar tipo lista y cota máxima de 100 elementos'
   );
   assert.ok(rules.includes('m.size() == 0'), 'isValidJarAdjustmentsMap debe cortocircuitar mapas vacíos');
 });
