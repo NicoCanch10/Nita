@@ -216,7 +216,10 @@ test('Punto 2.4: Traducción completa de errores de autenticación y títulos de
 
 test('Punto 2.5: PWA update es no destructivo en segundo plano y recarga limpiamente solo ante acción del usuario', () => {
   const hookSource = fs.readFileSync(path.resolve('src/hooks/usePWAUpdate.ts'), 'utf8');
-  const appSource = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  const appSource = [
+    fs.readFileSync(path.resolve('src/App.tsx'), 'utf8'),
+    fs.readFileSync(path.resolve('src/components/AppDialogs.tsx'), 'utf8'),
+  ].join('\n');
 
   assert.ok(hookSource.includes('userInitiatedUpdateRef'), 'Debe controlar controllerchange con userInitiatedUpdateRef');
   assert.ok(hookSource.includes("url.searchParams.delete('t')"), 'Debe limpiar parámetros ?t= en vez de inyectarlos');

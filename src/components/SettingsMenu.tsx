@@ -9,6 +9,16 @@ import {
   loadAlertSettings, 
   saveAlertSettings 
 } from '../utils/notifications';
+import {
+  BrowserNotificationPermissionState,
+  getBrowserNotificationCopy,
+  getBrowserNotificationPermission,
+  loadBrowserNotificationsEnabled,
+  requestBrowserNotificationPermission,
+  saveBrowserNotificationsEnabled,
+  sendTestBrowserNotification,
+} from '../utils/browserNotifications';
+import { BROWSER_NOTIFICATIONS_CHANGED_EVENT } from '../hooks/useBrowserReminders';
 import { 
   AVAILABLE_LANGUAGES, 
   loadSelectedLanguage, 
@@ -42,12 +52,15 @@ import {
   AlertCircle,
   Loader2,
   RotateCcw,
-  Mail
+  Mail,
+  Trash2
 } from 'lucide-react';
 import {
   validatePasswordFormat,
   validateRecoveryEmailFormat,
 } from '../services/authAccountService';
+import { getDeleteAccountCopy } from '../services/accountDeletionService';
+import { DeleteAccountModal } from './DeleteAccountModal';
 import { getPendingSyncQueue } from '../utils/storage';
 import { PasswordRequirementsHint } from './PasswordRequirementsHint';
 
@@ -112,6 +125,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   const {
     user,
     signOutUser,
+    deleteAccount,
     changePassword,
     linkRecoveryEmail,
     resendVerificationEmail,
@@ -142,6 +156,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   const [isRefreshingVerification, setIsRefreshingVerification] = useState(false);
   const [recoveryEmailError, setRecoveryEmailError] = useState<string | null>(null);
   const [recoveryEmailSuccess, setRecoveryEmailSuccess] = useState<string | null>(null);
+  const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState(false);
 
   const isNitaPasswordAccount = Boolean(
     user &&
@@ -219,6 +234,74 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
       setDaysInputValue(String(activeAlertSettings.daysInAdvance));
     }
   }, [activeAlertSettings.daysInAdvance, isDaysInputFocused]);
+
+  // Optional local browser reminders state (scoped per identity)
+  const [browserNotifEnabled, setBrowserNotifEnabled] = useState<boolean>(() =>
+    loadBrowserNotificationsEnabled(scopedUserId, isGuestMode)
+  );
+  const [browserNotifPermission, setBrowserNotifPermission] =
+    useState<BrowserNotificationPermissionState>(() => getBrowserNotificationPermission());
+  const [browserNotifFeedback, setBrowserNotifFeedback] = useState<string | null>(null);
+  const [isSendingTestNotif, setIsSendingTestNotif] = useState(false);
+
+  useEffect(() => {
+    setBrowserNotifEnabled(loadBrowserNotificationsEnabled(scopedUserId, isGuestMode));
+    setBrowserNotifPermission(getBrowserNotificationPermission());
+    setBrowserNotifFeedback(null);
+  }, [scopedUserId, isGuestMode]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setBrowserNotifPermission(getBrowserNotificationPermission());
+    }
+  }, [isOpen]);
+
+  const browserNotifCopy = getBrowserNotificationCopy(selectedLanguage);
+
+  const handleToggleBrowserNotifications = async () => {
+    setBrowserNotifFeedback(null);
+    const currentPermission = getBrowserNotificationPermission();
+    setBrowserNotifPermission(currentPermission);
+
+    if (currentPermission === 'unsupported') {
+      return;
+    }
+
+    if (browserNotifEnabled) {
+      saveBrowserNotificationsEnabled(false, scopedUserId, isGuestMode);
+      setBrowserNotifEnabled(false);
+      window.dispatchEvent(new Event(BROWSER_NOTIFICATIONS_CHANGED_EVENT));
+      return;
+    }
+
+    const nextPermission =
+      currentPermission === 'granted'
+        ? 'granted'
+        : await requestBrowserNotificationPermission();
+    setBrowserNotifPermission(nextPermission);
+
+    if (nextPermission === 'granted') {
+      saveBrowserNotificationsEnabled(true, scopedUserId, isGuestMode);
+      setBrowserNotifEnabled(true);
+      window.dispatchEvent(new Event(BROWSER_NOTIFICATIONS_CHANGED_EVENT));
+    } else {
+      saveBrowserNotificationsEnabled(false, scopedUserId, isGuestMode);
+      setBrowserNotifEnabled(false);
+    }
+  };
+
+  const handleSendTestBrowserNotification = async () => {
+    setBrowserNotifFeedback(null);
+    setIsSendingTestNotif(true);
+    try {
+      const ok = await sendTestBrowserNotification(selectedLanguage);
+      setBrowserNotifFeedback(
+        ok ? browserNotifCopy.testSentNotice : browserNotifCopy.testErrorNotice
+      );
+    } finally {
+      setIsSendingTestNotif(false);
+    }
+  };
 
   const handlePasswordChangeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -666,6 +749,92 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                   <p className="text-3xs text-slate-400 dark:text-slate-500 italic pt-0.5">
                     {t.alertScheduleNote.replace('{days}', String(activeAlertSettings.daysInAdvance))}
                   </p>
+
+                  {/* Optional Browser / System Reminders */}
+                  <div className="pt-2.5 mt-2 border-t border-slate-200/80 dark:border-slate-700/80 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-2xs font-bold text-slate-700 dark:text-slate-200 block">
+                          {browserNotifCopy.title}
+                        </span>
+                        <span className="text-3xs text-slate-500 dark:text-slate-400 leading-tight block mt-0.5">
+                          {browserNotifCopy.subtitle}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="toggle-browser-notifications"
+                        disabled={
+                          browserNotifPermission === 'unsupported' ||
+                          browserNotifPermission === 'denied'
+                        }
+                        onClick={() => void handleToggleBrowserNotifications()}
+                        className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden mt-0.5 ${
+                          browserNotifPermission === 'unsupported' ||
+                          browserNotifPermission === 'denied'
+                            ? 'bg-slate-200 dark:bg-slate-700/60 opacity-60 cursor-not-allowed'
+                            : browserNotifEnabled && browserNotifPermission === 'granted'
+                              ? 'bg-blue-600 cursor-pointer'
+                              : 'bg-slate-300 dark:bg-slate-700 cursor-pointer'
+                        }`}
+                        role="switch"
+                        aria-checked={browserNotifEnabled && browserNotifPermission === 'granted'}
+                        title={browserNotifCopy.title}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                            browserNotifEnabled && browserNotifPermission === 'granted'
+                              ? 'translate-x-4'
+                              : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {browserNotifPermission === 'unsupported' && (
+                      <p className="text-3xs text-amber-600 dark:text-amber-400 font-medium leading-tight">
+                        {browserNotifCopy.unsupported}
+                      </p>
+                    )}
+
+                    {browserNotifPermission === 'denied' && (
+                      <p className="text-3xs text-rose-600 dark:text-rose-400 font-medium leading-tight">
+                        {browserNotifCopy.permissionDenied}
+                      </p>
+                    )}
+
+                    {browserNotifEnabled && browserNotifPermission === 'granted' && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-3xs font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                            <span>{browserNotifCopy.activeLabel}</span>
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="send-test-browser-notification"
+                            disabled={isSendingTestNotif}
+                            onClick={() => void handleSendTestBrowserNotification()}
+                            className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-3xs font-bold transition-colors cursor-pointer disabled:opacity-60 shrink-0"
+                          >
+                            {browserNotifCopy.testBtn}
+                          </button>
+                        </div>
+                        {browserNotifFeedback && (
+                          <p className="text-3xs text-blue-600 dark:text-blue-400 font-medium">
+                            {browserNotifFeedback}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {browserNotifPermission !== 'unsupported' &&
+                      browserNotifPermission !== 'denied' && (
+                        <p className="text-3xs text-slate-400 dark:text-slate-500 leading-tight">
+                          {browserNotifCopy.scopeNote}
+                        </p>
+                      )}
+                  </div>
                 </div>
               ) : (
                 <p className="text-2xs text-slate-400 dark:text-slate-500 italic">
@@ -1130,6 +1299,19 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                   <LogOut className="w-3.5 h-3.5" />
                   <span>{t.accountSignOutBtn}</span>
                 </button>
+
+                <button
+                  type="button"
+                  data-testid="open-delete-account-btn"
+                  onClick={() => {
+                    setIsOpen(false);
+                    setIsDeleteAccountOpen(true);
+                  }}
+                  className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-semibold rounded-xl transition-colors cursor-pointer text-3xs border border-transparent hover:border-rose-200/80 dark:hover:border-rose-900/60"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>{getDeleteAccountCopy(selectedLanguage).openBtn}</span>
+                </button>
               </div>
             ) : isGuestMode ? (
               <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -1218,6 +1400,18 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
           </div>
 
         </div>
+      )}
+
+      {user && (
+        <DeleteAccountModal
+          isOpen={isDeleteAccountOpen}
+          onClose={() => setIsDeleteAccountOpen(false)}
+          onConfirmDelete={deleteAccount}
+          requiresPassword={isNitaPasswordAccount}
+          isOnline={isOnline}
+          isSessionActive={!isOfflineSession && isFirebaseAuthActive}
+          language={selectedLanguage}
+        />
       )}
     </div>
   );

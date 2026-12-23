@@ -652,23 +652,24 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
       'En Vista Completa, ExtraIncomesSection debe renderizarse antes de FiveJarsSection'
     );
 
-    const topNavStart = appContent.indexOf('ref={desktopTabsRef}');
-    const topNavEnd = appContent.indexOf('{/* Sync Conflict Resolution Banner', topNavStart);
+    const navContent = fs.readFileSync(path.resolve('src/components/AppNavigation.tsx'), 'utf8');
+    const topNavStart = navContent.indexOf('export const DesktopTabsBar');
+    const topNavEnd = navContent.indexOf('export const MobileBottomNav', topNavStart);
     assert.ok(topNavStart !== -1 && topNavEnd !== -1);
-    const topNavBlock = appContent.slice(topNavStart, topNavEnd);
-    const topExtraIdx = topNavBlock.indexOf("handleSelectTab('extraIncomes')");
-    const topJarsIdx = topNavBlock.indexOf("handleSelectTab('jars')");
+    const topNavBlock = navContent.slice(topNavStart, topNavEnd);
+    const topExtraIdx = topNavBlock.indexOf("onSelectTab('extraIncomes')");
+    const topJarsIdx = topNavBlock.indexOf("onSelectTab('jars')");
     assert.ok(topExtraIdx !== -1 && topJarsIdx !== -1);
     assert.ok(
       topExtraIdx < topJarsIdx,
       'En el menú de atajo superior, Ingresos Extras debe aparecer antes que Los 5 Frascos'
     );
 
-    const mobileNavStart = appContent.indexOf('aria-label={t.mobileNavAria}');
+    const mobileNavStart = navContent.indexOf('aria-label={t.mobileNavAria}');
     assert.ok(mobileNavStart !== -1);
-    const mobileNavBlock = appContent.slice(mobileNavStart, mobileNavStart + 2500);
-    const mobileExtraIdx = mobileNavBlock.indexOf("handleSelectTab('extraIncomes')");
-    const mobileJarsIdx = mobileNavBlock.indexOf("handleSelectTab('jars')");
+    const mobileNavBlock = navContent.slice(mobileNavStart, mobileNavStart + 2500);
+    const mobileExtraIdx = mobileNavBlock.indexOf("onSelectTab('extraIncomes')");
+    const mobileJarsIdx = mobileNavBlock.indexOf("onSelectTab('jars')");
     assert.ok(mobileExtraIdx !== -1 && mobileJarsIdx !== -1);
     assert.ok(
       mobileExtraIdx < mobileJarsIdx,
@@ -920,7 +921,11 @@ describe('NITA — Ingresos Extras y reemplazo completo de Diagnóstico de Salud
   });
 
   test('12. OnboardingModal refleja secciones renombradas, Ingreso Neto de solo lectura desde Ingresos, Impacta en, Sueldo y punto decimal en 7 idiomas', () => {
-    const onboardingSrc = fs.readFileSync(path.resolve('src/components/OnboardingModal.tsx'), 'utf8');
+    const onboardingSrc = [
+      fs.readFileSync(path.resolve('src/components/OnboardingModal.tsx'), 'utf8'),
+      fs.readFileSync(path.resolve('src/components/onboarding/onboardingData.ts'), 'utf8'),
+      fs.readFileSync(path.resolve('src/components/onboarding/OnboardingStepPreview.tsx'), 'utf8'),
+    ].join('\n');
 
     // No deben quedar textos obsoletos sobre edición inline con lápiz ni nombres anteriores de secciones
     assert.equal(onboardingSrc.includes('junto al lápiz'), false);

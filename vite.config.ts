@@ -113,7 +113,7 @@ export default defineConfig(({ command }) => {
       VitePWA({
         registerType: 'autoUpdate',
         injectRegister: 'auto',
-        includeAssets: ['apple-touch-icon.png', 'nita-logo.jpg', 'icon.svg'],
+        includeAssets: ['apple-touch-icon.png', 'nita-logo.jpg', 'icon.svg', 'sw-notifications.js'],
         manifest: {
           id: '/',
           name: 'NITA - TUS FINANZAS, MAS SIMPLES',
@@ -150,6 +150,7 @@ export default defineConfig(({ command }) => {
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
+          importScripts: ['/sw-notifications.js'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/__/],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,

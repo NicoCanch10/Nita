@@ -24,6 +24,7 @@ import {
   isSyntheticNitaEmail,
   stripSyntheticEmailUsername,
 } from '../services/authAccountService';
+import { reauthenticateAndDeleteAccount } from '../services/accountDeletionService';
 import {
   clearSyncSessionValidationState,
   setSyncSessionValidationState,
@@ -82,6 +83,7 @@ interface AuthContextValue {
   resendVerificationEmail: () => Promise<void>;
   refreshUserProfile: () => Promise<void>;
   signOutUser: () => Promise<void>;
+  deleteAccount: (currentPassword?: string) => Promise<void>;
   verifySessionStatus: () => Promise<boolean>;
 }
 
@@ -1211,6 +1213,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await clearActiveSessionState();
   };
 
+  const deleteAccount = async (currentPassword?: string) => {
+    setAuthError(null);
+    const activeLang = loadSelectedLanguage(isGuestMode ? undefined : user?.uid, isGuestMode);
+    await reauthenticateAndDeleteAccount({
+      password: currentPassword,
+      language: activeLang,
+    });
+    await clearActiveSessionState();
+  };
+
   const isOfflineSession = Boolean(
     user && (!isOnline || (user as CachedUserData).isOfflineSession === true || !isFirebaseAuthActive)
   );
@@ -1240,6 +1252,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         resendVerificationEmail,
         refreshUserProfile,
         signOutUser,
+        deleteAccount,
         verifySessionStatus,
       }}
     >

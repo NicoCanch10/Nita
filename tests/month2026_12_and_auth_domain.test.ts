@@ -26,7 +26,7 @@ import { MonthData } from '../src/types/budget';
 const ROOT = process.cwd();
 
 describe('Google Auth Domain & CSP Alignment + Firestore 2026-12 Payload Safety', () => {
-  test('firebase-applet-config.json authDomain aligns with projectId and index.html CSP', () => {
+  test('firebase-applet-config.json authDomain aligns with valid Firebase/custom domain and index.html CSP', () => {
     const configRaw = fs.readFileSync(path.join(ROOT, 'firebase-applet-config.json'), 'utf8');
     const config = JSON.parse(configRaw) as {
       projectId: string;
@@ -35,24 +35,29 @@ describe('Google Auth Domain & CSP Alignment + Firestore 2026-12 Payload Safety'
     };
     const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 
-    assert.equal(
-      config.authDomain,
-      `${config.projectId}.firebaseapp.com`,
-      'authDomain debe coincidir con <projectId>.firebaseapp.com para evitar fallos DNS/OAuth'
+    const defaultAuthDomain = `${config.projectId}.firebaseapp.com`;
+    const isValidHostname = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i.test(
+      config.authDomain
+    );
+    assert.ok(
+      config.authDomain === defaultAuthDomain || isValidHostname,
+      `authDomain debe ser ${defaultAuthDomain} o un dominio personalizado válido (recibido: ${config.authDomain})`
     );
 
     const cspMatch = indexHtml.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i);
     assert.ok(cspMatch, 'index.html debe incluir meta Content-Security-Policy');
     const csp = cspMatch[1];
 
+    const connectSrc = csp.match(/connect-src\s+([^;]+)/i)?.[1]?.split(/\s+/) ?? [];
+    const frameSrc = csp.match(/frame-src\s+([^;]+)/i)?.[1]?.split(/\s+/) ?? [];
     const expectedOrigin = `https://${config.authDomain}`;
     assert.ok(
-      csp.includes(`connect-src`) && csp.includes(expectedOrigin),
-      `connect-src en CSP debe permitir ${expectedOrigin}`
+      connectSrc.includes(expectedOrigin),
+      `connect-src en CSP debe permitir explícitamente ${expectedOrigin}`
     );
     assert.ok(
-      csp.includes(`frame-src`) && csp.includes(expectedOrigin),
-      `frame-src en CSP debe permitir ${expectedOrigin}`
+      frameSrc.includes(expectedOrigin),
+      `frame-src en CSP debe permitir explícitamente ${expectedOrigin}`
     );
   });
 

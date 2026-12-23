@@ -253,14 +253,17 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
     );
   });
 
-  test('6. Borrado de documento de usuario -> DENEGADO (Protección contra pérdida)', async (t) => {
+  test('6. Borrado de documento de usuario -> PERMITIDO solo al propietario, DENEGADO a terceros', async (t) => {
     if (!isEmulatorAvailable || !testEnv) {
       t.skip('Emulador de Firestore no disponible en este entorno');
       return;
     }
+    const otherDb = testEnv.authenticatedContext('user_other').firestore();
+    await assertFails(deleteDoc(doc(otherDb, 'users', 'user_123')));
+    const unauthDb = testEnv.unauthenticatedContext().firestore();
+    await assertFails(deleteDoc(doc(unauthDb, 'users', 'user_123')));
     const db = testEnv.authenticatedContext('user_123').firestore();
-    const userRef = doc(db, 'users', 'user_123');
-    await assertFails(deleteDoc(userRef));
+    await assertSucceeds(deleteDoc(doc(db, 'users', 'user_123')));
   });
 
   test('7. Acceso legítimo a categorías globales y de ingresos extras (/categories/global y /categories/extraIncomes) -> PERMITIDO', async (t) => {
@@ -348,14 +351,15 @@ describe('Pruebas reales de Firebase Firestore Rules con @firebase/rules-unit-te
     );
   });
 
-  test('12. Borrado de documento mensual -> DENEGADO', async (t) => {
+  test('12. Borrado de documento mensual -> PERMITIDO solo al propietario, DENEGADO a terceros', async (t) => {
     if (!isEmulatorAvailable || !testEnv) {
       t.skip('Emulador de Firestore no disponible en este entorno');
       return;
     }
+    const otherDb = testEnv.authenticatedContext('user_other').firestore();
+    await assertFails(deleteDoc(doc(otherDb, 'users', 'user_123', 'months', '2026-10')));
     const db = testEnv.authenticatedContext('user_123').firestore();
-    const monthRef = doc(db, 'users', 'user_123', 'months', '2026-10');
-    await assertFails(deleteDoc(monthRef));
+    await assertSucceeds(deleteDoc(doc(db, 'users', 'user_123', 'months', '2026-10')));
   });
 
   test('13. Lista con elemento inválido en posición posterior a la primera (índice 1 o cola con valor inválido) -> DENEGADO', async (t) => {

@@ -231,7 +231,10 @@ describe('NITA Critical Audit Regression Suite', () => {
     assert.equal(getPendingSyncQueue(userId).length, 0);
 
     // Ensure conflict UI, maxLength, and localized conflict strings exist across all 7 languages
-    const appSource = fs.readFileSync(path.resolve('src/App.tsx'), 'utf-8');
+    const appSource = [
+      fs.readFileSync(path.resolve('src/App.tsx'), 'utf-8'),
+      fs.readFileSync(path.resolve('src/components/AppDialogs.tsx'), 'utf-8'),
+    ].join('\n');
     assert.ok(appSource.includes('data-testid="sync-conflict-banner"'));
     assert.ok(appSource.includes('data-testid="sync-conflict-modal"'));
     assert.ok(appSource.includes('fetchMonthsFromFirestore(user.uid)'));

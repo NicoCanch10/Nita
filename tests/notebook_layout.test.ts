@@ -130,7 +130,10 @@ describe('Versión responsiva dedicada para Notebook (1024px - 1399px) junto a M
   });
 
   test('5. App, Header, SettingsMenu y NotificationCenter ajustan altura de barra y menús desplegables para pantallas Notebook', () => {
-    const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    const appSrc = [
+      fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8'),
+      fs.readFileSync(path.resolve(process.cwd(), 'src/components/AppNavigation.tsx'), 'utf8'),
+    ].join('\n');
     const headerSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/Header.tsx'), 'utf8');
     const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SettingsMenu.tsx'), 'utf8');
     const notifSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/NotificationCenter.tsx'), 'utf8');

@@ -61,6 +61,7 @@ import {
 } from './utils/storage';
 import { useTheme } from './hooks/useTheme';
 import { usePWAUpdate } from './hooks/usePWAUpdate';
+import { useBrowserReminders } from './hooks/useBrowserReminders';
 import { Header } from './components/Header';
 import { MetricCards } from './components/MetricCards';
 import { FiveJarsSection } from './components/FiveJarsSection';
@@ -69,7 +70,14 @@ import { DailyExpensesSection } from './components/DailyExpensesSection';
 import { ExtraIncomesSection } from './components/ExtraIncomesSection';
 import { DueAlertBanner } from './components/DueAlertBanner';
 import { OnboardingModal } from './components/OnboardingModal';
-import { JarIcon } from './components/JarIcon';
+import { AppTab, DesktopTabsBar, MobileBottomNav } from './components/AppNavigation';
+import {
+  ConfirmDialogState,
+  ConfirmDialogModal,
+  SyncConflictBanner,
+  SyncConflictModal,
+  UpdateToasts,
+} from './components/AppDialogs';
 import { DueDateAlertSettings, loadAlertSettings } from './utils/notifications';
 import {
   loadSelectedLanguage,
@@ -126,20 +134,9 @@ import {
   shouldFlushOnBackgroundHide,
 } from './utils/syncLifecycle';
 import { 
-  LayoutDashboard, 
-  Receipt, 
-  ShoppingBag, 
-  TrendingUp, 
   Copy, 
   Info,
-  Sparkles,
-  X,
   Loader2,
-  AlertTriangle,
-  Cloud,
-  Smartphone,
-  RotateCcw,
-  RefreshCw
 } from 'lucide-react';
 
 function MainApp() {
@@ -231,12 +228,7 @@ function MainApp() {
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
   const [showUpdateNotice, setShowUpdateNotice] = useState(false);
   const [dismissedUpdatePrompt, setDismissedUpdatePrompt] = useState(false);
-  const [confirmDialog, setConfirmDialog] = useState<{
-    type: 'copy' | 'resetMonth' | 'info';
-    title: string;
-    message: string;
-    confirmLabel?: string;
-  } | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
   // Check if app just updated automatically
   useEffect(() => {
@@ -304,7 +296,6 @@ function MainApp() {
   extraIncomeCategoriesRef.current = extraIncomeCategories;
 
   // Active view tab for focused navigation
-  type AppTab = 'all' | 'jars' | 'fixed' | 'daily' | 'extraIncomes';
   const [activeTab, setActiveTab] = useState<AppTab>('all');
   const [tabScrollTrigger, setTabScrollTrigger] = useState(0);
   const pendingTabScrollRef = useRef(false);
@@ -3434,6 +3425,21 @@ function MainApp() {
     return getPendingSyncQueue(user.uid).length;
   }, [user?.uid, isGuestMode, monthsData, extraIncomeCategories, currency, language, syncStatus, isOnline, pendingQueueTick]);
 
+  // Optional local browser reminders for pending fixed-expense due dates
+  useBrowserReminders({
+    expenses: fixedExpenses,
+    nextMonthExpenses,
+    alertSettings,
+    language,
+    year,
+    month,
+    nextMonthYear: nextYear,
+    nextMonth,
+    currentDay,
+    userId: isGuestMode ? undefined : user?.uid,
+    isGuestMode,
+  });
+
   if (isWaitingInitialOnlineSync) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-4">
@@ -3503,108 +3509,24 @@ function MainApp() {
 
 
         {/* Desktop & Notebook Navigation Tabs Bar (Visible únicamente en pantallas medianas y de escritorio: sm en adelante, fija al desplazarse) */}
-        <div
-          ref={desktopTabsRef}
-          style={{ top: `${stickyHeaderHeight}px` }}
-          className="hidden sm:grid sm:grid-cols-3 lg:grid-cols-5 sm:sticky z-20 gap-1.5 p-1.5 lg:p-1 pc:p-1.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-t-0 border-slate-200 dark:border-slate-800 rounded-b-2xl w-full text-xs font-bold text-slate-600 dark:text-slate-300 shadow-sm transition-colors"
-        >
-          <button
-            type="button"
-            onClick={() => handleSelectTab('all')}
-            className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 lg:py-2 pc:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center ${
-              activeTab === 'all'
-                ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs font-black'
-                : 'hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/60'
-            }`}
-          >
-            <LayoutDashboard className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-            <span className="truncate">{t.tabAll}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleSelectTab('extraIncomes')}
-            className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 lg:py-2 pc:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center ${
-              activeTab === 'extraIncomes'
-                ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs font-black'
-                : 'hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/60'
-            }`}
-          >
-            <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-            <span className="truncate">{t.tabExtraIncomes}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleSelectTab('jars')}
-            className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 lg:py-2 pc:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center ${
-              activeTab === 'jars'
-                ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs font-black'
-                : 'hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/60'
-            }`}
-          >
-            <JarIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-            <span className="truncate">{t.tabJars}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleSelectTab('fixed')}
-            className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 lg:py-2 pc:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center ${
-              activeTab === 'fixed'
-                ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs font-black'
-                : 'hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/60'
-            }`}
-          >
-            <Receipt className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-            <span className="truncate">{t.tabFixed}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleSelectTab('daily')}
-            className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 xl:px-3 py-2 sm:py-2.5 lg:py-2 pc:py-2.5 rounded-xl transition-all cursor-pointer w-full text-center ${
-              activeTab === 'daily'
-                ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs font-black'
-                : 'hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/60'
-            }`}
-          >
-            <ShoppingBag className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span className="truncate">{t.tabDaily}</span>
-          </button>
-        </div>
+        <DesktopTabsBar
+          activeTab={activeTab}
+          onSelectTab={handleSelectTab}
+          stickyHeaderHeight={stickyHeaderHeight}
+          desktopTabsRef={desktopTabsRef}
+          t={t}
+        />
 
         {/* Sync Conflict Resolution Banner (visible across all tabs when unresolved conflicts exist) */}
         {user && Object.keys(activeConflicts).length > 0 && (
-          <div
-            data-testid="sync-conflict-banner"
-            className="bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs"
-          >
-            <div className="flex items-start sm:items-center gap-3 min-w-0">
-              <div className="p-2 rounded-xl bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 shrink-0">
-                <AlertTriangle className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="text-xs sm:text-sm font-black text-amber-900 dark:text-amber-100">
-                  {t.conflictBannerTitle.replace('{count}', String(Object.keys(activeConflicts).length))}
-                </h3>
-                <p className="text-xs text-amber-800 dark:text-amber-200/90 mt-0.5 leading-snug">
-                  {t.conflictBannerDesc}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              data-testid="open-conflict-modal-btn"
-              onClick={() => {
-                setConflictResolveError(null);
-                setIsConflictModalOpen(true);
-              }}
-              className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black transition-colors cursor-pointer shrink-0 self-start sm:self-auto shadow-xs whitespace-nowrap"
-            >
-              {t.conflictResolveBtn}
-            </button>
-          </div>
+          <SyncConflictBanner
+            conflictCount={Object.keys(activeConflicts).length}
+            onOpenModal={() => {
+              setConflictResolveError(null);
+              setIsConflictModalOpen(true);
+            }}
+            t={t}
+          />
         )}
 
         {/* View Layout Switcher */}
@@ -3831,88 +3753,12 @@ function MainApp() {
       </main>
 
 
-      {/* Mobile Bottom Fixed Navigation Bar (Visible únicamente en versión móvil, siempre fija en la parte inferior al desplazarse) */}
-      <nav 
-        aria-label={t.mobileNavAria}
-        className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 px-4 py-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_20px_rgba(0,0,0,0.08)] dark:shadow-[0_-4px_20px_rgba(0,0,0,0.3)] transition-colors"
-      >
-        <div className="max-w-md mx-auto flex items-center justify-between gap-1">
-          {/* 1. A la izquierda: INGRESOS EXTRAS */}
-          <button
-            type="button"
-            onClick={() => handleSelectTab('extraIncomes')}
-            aria-label={t.tabExtraIncomes}
-            title={t.tabExtraIncomes}
-            className={`flex items-center justify-center w-11 h-11 rounded-2xl transition-all cursor-pointer active:scale-95 ${
-              activeTab === 'extraIncomes'
-                ? 'bg-teal-50 dark:bg-teal-950/70 border border-teal-200 dark:border-teal-800 shadow-xs scale-105'
-                : 'hover:bg-slate-100 dark:hover:bg-slate-800/60'
-            }`}
-          >
-            <TrendingUp className="w-5 h-5 shrink-0 text-teal-600 dark:text-teal-400" />
-          </button>
-
-          {/* 2. Seguido a eso: LOS 5 FRASCOS */}
-          <button
-            type="button"
-            onClick={() => handleSelectTab('jars')}
-            aria-label={t.tabJars}
-            title={t.tabJars}
-            className={`flex items-center justify-center w-11 h-11 rounded-2xl transition-all cursor-pointer active:scale-95 ${
-              activeTab === 'jars'
-                ? 'bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 shadow-xs scale-105'
-                : 'hover:bg-slate-100 dark:hover:bg-slate-800/60'
-            }`}
-          >
-            <JarIcon className="w-5 h-5 shrink-0 text-indigo-600 dark:text-indigo-400" />
-          </button>
-
-          {/* 3. En el medio (y un poco más grande en tamaño): VISTA COMPLETA */}
-          <button
-            type="button"
-            onClick={() => handleSelectTab('all')}
-            aria-label={t.tabAll}
-            title={t.tabAll}
-            className={`flex items-center justify-center w-14 h-14 rounded-2xl transition-all cursor-pointer active:scale-95 shadow-md -my-1 ${
-              activeTab === 'all'
-                ? 'bg-blue-50 dark:bg-blue-950/80 border-2 border-blue-500 dark:border-blue-400 shadow-blue-500/25 scale-105'
-                : 'bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 hover:bg-slate-200 dark:hover:bg-slate-700'
-            }`}
-          >
-            <LayoutDashboard className="w-6 h-6 shrink-0 text-blue-600 dark:text-blue-400" />
-          </button>
-
-          {/* 4. Seguido a eso: GASTOS FIJOS */}
-          <button
-            type="button"
-            onClick={() => handleSelectTab('fixed')}
-            aria-label={t.tabFixed}
-            title={t.tabFixed}
-            className={`flex items-center justify-center w-11 h-11 rounded-2xl transition-all cursor-pointer active:scale-95 ${
-              activeTab === 'fixed'
-                ? 'bg-blue-50 dark:bg-blue-950/70 border border-blue-200 dark:border-blue-800 shadow-xs scale-105'
-                : 'hover:bg-slate-100 dark:hover:bg-slate-800/60'
-            }`}
-          >
-            <Receipt className="w-5 h-5 shrink-0 text-blue-600 dark:text-blue-400" />
-          </button>
-
-          {/* 5. Por último: CONSUMOS DIARIOS */}
-          <button
-            type="button"
-            onClick={() => handleSelectTab('daily')}
-            aria-label={t.tabDaily}
-            title={t.tabDaily}
-            className={`flex items-center justify-center w-11 h-11 rounded-2xl transition-all cursor-pointer active:scale-95 ${
-              activeTab === 'daily'
-                ? 'bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 shadow-xs scale-105'
-                : 'hover:bg-slate-100 dark:hover:bg-slate-800/60'
-            }`}
-          >
-            <ShoppingBag className="w-5 h-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-          </button>
-        </div>
-      </nav>
+      {/* Mobile Bottom Fixed Navigation Bar */}
+      <MobileBottomNav
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        t={t}
+      />
 
       {/* Interactive Onboarding Tutorial Modal with Tabs */}
       <OnboardingModal
@@ -3921,336 +3767,43 @@ function MainApp() {
         language={language}
       />
 
-      {/* In-app Confirmation & Info Modal (replaces native browser alert/confirm) */}
+      {/* In-app Confirmation & Info Modal */}
       {confirmDialog && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="nita-confirm-dialog-title"
-          onClick={() => setConfirmDialog(null)}
-        >
-          <div
-            className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-5 sm:p-6 space-y-4"
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div
-                  className={`p-2 rounded-xl shrink-0 ${
-                    confirmDialog.type === 'resetMonth'
-                      ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
-                      : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400'
-                  }`}
-                >
-                  {confirmDialog.type === 'resetMonth' ? (
-                    <RotateCcw className="w-5 h-5" />
-                  ) : (
-                    <Info className="w-5 h-5" />
-                  )}
-                </div>
-                <h3
-                  id="nita-confirm-dialog-title"
-                  className="text-base font-black text-slate-900 dark:text-white"
-                >
-                  {confirmDialog.title}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setConfirmDialog(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                aria-label={t.closeModal}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              {confirmDialog.message}
-            </p>
-
-            <div className="flex items-center justify-end gap-2 pt-2">
-              {confirmDialog.type !== 'info' && (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDialog(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-                >
-                  {t.cancel}
-                </button>
-              )}
-              <button
-                type="button"
-                data-testid={confirmDialog.type === 'resetMonth' ? 'confirm-reset-month-btn' : undefined}
-                onClick={handleConfirmDialogAction}
-                className={`px-4 py-2 rounded-xl text-xs font-black text-white transition-colors cursor-pointer shadow-xs ${
-                  confirmDialog.type === 'resetMonth'
-                    ? 'bg-rose-600 hover:bg-rose-700'
-                    : 'bg-indigo-600 hover:bg-indigo-700'
-                }`}
-              >
-                {confirmDialog.type === 'info' ? t.understood : (confirmDialog.confirmLabel || t.understood)}
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialogModal
+          dialog={confirmDialog}
+          onClose={() => setConfirmDialog(null)}
+          onConfirm={handleConfirmDialogAction}
+          t={t}
+        />
       )}
 
       {/* Sync Conflict Resolution Modal */}
       {user && isConflictModalOpen && Object.keys(activeConflicts).length > 0 && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="nita-conflict-modal-title"
-          data-testid="sync-conflict-modal"
-          onClick={() => {
-            if (!resolvingConflictMonthKey) {
-              setIsConflictModalOpen(false);
-            }
-          }}
-        >
-          <div
-            className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden transition-colors"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="p-2 rounded-xl bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 shrink-0">
-                  <AlertTriangle className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <h3
-                    id="nita-conflict-modal-title"
-                    className="text-sm sm:text-base font-black text-slate-900 dark:text-white"
-                  >
-                    {t.conflictModalTitle}
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                    {t.conflictModalSubtitle}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={Boolean(resolvingConflictMonthKey)}
-                onClick={() => setIsConflictModalOpen(false)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0 disabled:opacity-50"
-                aria-label={t.closeModal}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-4 sm:p-5 overflow-y-auto space-y-4 no-scrollbar flex-1">
-              {conflictResolveError && (
-                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300">
-                  {conflictResolveError}
-                </div>
-              )}
-
-              {Object.entries(activeConflicts).map(([cKey, conflict]) => {
-                const [yStr, mStr] = cKey.split('-');
-                const parsedY = parseInt(yStr, 10);
-                const parsedM = parseInt(mStr, 10) - 1;
-                const monthTitle =
-                  !isNaN(parsedY) && !isNaN(parsedM) && monthNames[parsedM]
-                    ? `${monthNames[parsedM]} ${parsedY}`
-                    : cKey;
-
-                const localData = latestMonthsDataRef.current[cKey] || conflict.local;
-                const remoteData = conflict.remote;
-                const localFixedTotal = (localData?.fixedExpenses || []).reduce((s, f) => s + (Number(f?.amount) || 0), 0);
-                const localVarTotal = (localData?.variableExpenses || []).reduce((s, v) => s + (Number(v?.amount) || 0), 0);
-                const localExtraTotal = (localData?.extraIncomes || []).reduce((s, ei) => s + (Number(ei?.amount) || 0), 0);
-                const remoteFixedTotal = (remoteData?.fixedExpenses || []).reduce((s, f) => s + (Number(f?.amount) || 0), 0);
-                const remoteVarTotal = (remoteData?.variableExpenses || []).reduce((s, v) => s + (Number(v?.amount) || 0), 0);
-                const remoteExtraTotal = (remoteData?.extraIncomes || []).reduce((s, ei) => s + (Number(ei?.amount) || 0), 0);
-                const isResolving = resolvingConflictMonthKey === cKey;
-
-                return (
-                  <div
-                    key={cKey}
-                    data-testid={`conflict-item-${cKey}`}
-                    className="border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 space-y-3 bg-slate-50/60 dark:bg-slate-950/40"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-black text-slate-900 dark:text-white">
-                        {monthTitle}
-                      </span>
-                      {conflict.detectedAt && (
-                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                          {t.conflictDetectedAtLabel}{' '}
-                          {new Date(conflict.detectedAt).toLocaleString()}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {/* Local Snapshot */}
-                      <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-900/70 space-y-2">
-                        <div className="flex items-center gap-2 text-xs font-black text-blue-700 dark:text-blue-400">
-                          <Smartphone className="w-4 h-4 shrink-0" />
-                          <span>{t.conflictLocalVersion}</span>
-                        </div>
-                        <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                          <div className="flex justify-between gap-2">
-                            <span>{t.conflictIncomeLabel}:</span>
-                            <span className="font-bold text-slate-900 dark:text-white">
-                              {formatCurrency(
-                                computeTotalMonthlyIncome(Number(localData?.income) || 0, localData?.extraIncomes || []),
-                                currency
-                              )}
-                            </span>
-                          </div>
-                          <div className="flex justify-between gap-2">
-                            <span>{t.conflictSavingsLabel}:</span>
-                            <span className="font-bold text-slate-900 dark:text-white">
-                              {Number(localData?.savingsRate) || 0}%
-                            </span>
-                          </div>
-                          <div className="flex justify-between gap-2">
-                            <span>{t.conflictFixedLabel}:</span>
-                            <span className="font-bold text-slate-900 dark:text-white">
-                              {t.conflictItemsCount.replace('{count}', String(localData?.fixedExpenses?.length || 0))} · {formatCurrency(localFixedTotal, currency)}
-                            </span>
-                          </div>
-                          <div className="flex justify-between gap-2">
-                            <span>{t.conflictVariableLabel}:</span>
-                            <span className="font-bold text-slate-900 dark:text-white">
-                              {t.conflictItemsCount.replace('{count}', String(localData?.variableExpenses?.length || 0))} · {formatCurrency(localVarTotal, currency)}
-                            </span>
-                          </div>
-                          <div className="flex justify-between gap-2">
-                            <span>{t.conflictExtraIncomesLabel}:</span>
-                            <span className="font-bold text-teal-700 dark:text-teal-400">
-                              {t.conflictItemsCount.replace('{count}', String(localData?.extraIncomes?.length || 0))} · +{formatCurrency(localExtraTotal, currency)}
-                            </span>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={Boolean(resolvingConflictMonthKey)}
-                          data-testid={`conflict-keep-local-${cKey}`}
-                          onClick={() => handleResolveConflictWithLocal(cKey)}
-                          className="w-full mt-2 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-black transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-                        >
-                          {isResolving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                          <span>{isResolving ? t.conflictResolvingBtn : t.conflictKeepLocalBtn}</span>
-                        </button>
-                      </div>
-
-                      {/* Cloud Snapshot */}
-                      <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-900/70 space-y-2">
-                        <div className="flex items-center gap-2 text-xs font-black text-indigo-700 dark:text-indigo-400">
-                          <Cloud className="w-4 h-4 shrink-0" />
-                          <span>{t.conflictRemoteVersion}</span>
-                        </div>
-                        <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                          <div className="flex justify-between gap-2">
-                            <span>{t.conflictIncomeLabel}:</span>
-                            <span className="font-bold text-slate-900 dark:text-white">
-                              {formatCurrency(
-                                computeTotalMonthlyIncome(Number(remoteData?.income) || 0, remoteData?.extraIncomes || []),
-                                currency
-                              )}
-                            </span>
-                          </div>
-                          <div className="flex justify-between gap-2">
-                            <span>{t.conflictSavingsLabel}:</span>
-                            <span className="font-bold text-slate-900 dark:text-white">
-                              {Number(remoteData?.savingsRate) || 0}%
-                            </span>
-                          </div>
-                          <div className="flex justify-between gap-2">
-                            <span>{t.conflictFixedLabel}:</span>
-                            <span className="font-bold text-slate-900 dark:text-white">
-                              {t.conflictItemsCount.replace('{count}', String(remoteData?.fixedExpenses?.length || 0))} · {formatCurrency(remoteFixedTotal, currency)}
-                            </span>
-                          </div>
-                          <div className="flex justify-between gap-2">
-                            <span>{t.conflictVariableLabel}:</span>
-                            <span className="font-bold text-slate-900 dark:text-white">
-                              {t.conflictItemsCount.replace('{count}', String(remoteData?.variableExpenses?.length || 0))} · {formatCurrency(remoteVarTotal, currency)}
-                            </span>
-                          </div>
-                          <div className="flex justify-between gap-2">
-                            <span>{t.conflictExtraIncomesLabel}:</span>
-                            <span className="font-bold text-teal-700 dark:text-teal-400">
-                              {t.conflictItemsCount.replace('{count}', String(remoteData?.extraIncomes?.length || 0))} · +{formatCurrency(remoteExtraTotal, currency)}
-                            </span>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={Boolean(resolvingConflictMonthKey)}
-                          data-testid={`conflict-use-remote-${cKey}`}
-                          onClick={() => handleResolveConflictWithRemote(cKey)}
-                          className="w-full mt-2 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-black transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-                        >
-                          {isResolving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                          <span>{isResolving ? t.conflictResolvingBtn : t.conflictUseRemoteBtn}</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+        <SyncConflictModal
+          activeConflicts={activeConflicts}
+          latestMonthsData={latestMonthsDataRef.current}
+          monthNames={monthNames}
+          currency={currency}
+          resolvingConflictMonthKey={resolvingConflictMonthKey}
+          conflictResolveError={conflictResolveError}
+          onClose={() => setIsConflictModalOpen(false)}
+          onKeepLocal={handleResolveConflictWithLocal}
+          onUseRemote={handleResolveConflictWithRemote}
+          t={t}
+        />
       )}
 
-      {/* Non-destructive PWA update prompt */}
-      {updateAvailable && !dismissedUpdatePrompt && !showUpdateNotice && (
-        <div
-          data-testid="pwa-update-prompt"
-          className="fixed bottom-24 sm:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 bg-slate-900 dark:bg-slate-800 text-white border border-slate-700/80 px-4 py-3 rounded-2xl shadow-xl flex items-center gap-3 animate-in fade-in slide-in-from-bottom duration-300 sm:max-w-md"
-        >
-          <RefreshCw className={`w-5 h-5 text-blue-400 shrink-0 ${isUpdating ? 'animate-spin' : ''}`} />
-          <div className="flex-1 min-w-0 text-xs sm:text-sm font-bold leading-snug">
-            {isUpdating ? t.updatingNita : t.newVersionAvailable}
-          </div>
-          <button
-            type="button"
-            disabled={isUpdating}
-            onClick={() => void applyUpdate()}
-            className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-black transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-          >
-            {t.updateNowBtn}
-          </button>
-          <button
-            type="button"
-            disabled={isUpdating}
-            onClick={() => setDismissedUpdatePrompt(true)}
-            className="p-1 hover:bg-slate-700 rounded-lg text-slate-300 cursor-pointer shrink-0 disabled:opacity-50"
-            title={t.closeModal}
-            aria-label={t.closeModal}
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
-      {/* Auto-update toast notification */}
-      {showUpdateNotice && (
-        <div className="fixed bottom-24 sm:bottom-5 right-5 z-50 bg-emerald-600 text-white px-4 py-3 rounded-2xl shadow-xl flex items-center gap-3 animate-in fade-in slide-in-from-bottom duration-300 max-w-sm">
-          <Sparkles className="w-5 h-5 text-emerald-200 shrink-0" />
-          <div className="flex-1 text-xs sm:text-sm font-bold">
-            {t.appAutoUpdatedToast}
-          </div>
-          <button 
-            type="button" 
-            onClick={() => setShowUpdateNotice(false)} 
-            className="p-1 hover:bg-emerald-700 rounded-lg text-emerald-100 cursor-pointer"
-            title={t.closeModal}
-            aria-label={t.closeModal}
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      {/* Non-destructive PWA update prompt and auto-update toast */}
+      <UpdateToasts
+        updateAvailable={updateAvailable}
+        dismissedUpdatePrompt={dismissedUpdatePrompt}
+        showUpdateNotice={showUpdateNotice}
+        isUpdating={isUpdating}
+        onApplyUpdate={() => void applyUpdate()}
+        onDismissPrompt={() => setDismissedUpdatePrompt(true)}
+        onDismissNotice={() => setShowUpdateNotice(false)}
+        t={t}
+      />
 
     </div>
   );

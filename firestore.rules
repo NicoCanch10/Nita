@@ -290,7 +290,7 @@ service cloud.firestore {
     match /users/{userId} {
       allow get: if isAuthorizedOwner(userId);
       allow list: if false;
-      allow delete: if false;
+      allow delete: if isAuthorizedOwner(userId);
 
       allow create: if isAuthorizedOwner(userId)
         && isValidUserDoc(userId, request.resource.data);
@@ -302,7 +302,7 @@ service cloud.firestore {
       match /categories/{docId} {
         allow get: if docId in ['global', 'extraIncomes'] && isAuthorizedOwner(userId);
         allow list: if isAuthorizedOwner(userId);
-        allow delete: if false;
+        allow delete: if docId in ['global', 'extraIncomes'] && isAuthorizedOwner(userId);
 
         allow create: if docId in ['global', 'extraIncomes']
           && isAuthorizedOwner(userId)
@@ -317,7 +317,7 @@ service cloud.firestore {
       match /months/{monthKey} {
         allow get: if isValidMonthKey(monthKey) && isAuthorizedOwner(userId);
         allow list: if isAuthorizedOwner(userId);
-        allow delete: if false;
+        allow delete: if isValidMonthKey(monthKey) && isAuthorizedOwner(userId);
 
         allow create: if isValidMonthKey(monthKey)
           && isAuthorizedOwner(userId)
